@@ -79,7 +79,7 @@ AI_PROVIDER_ORDER = [
 PUBLIC_DAILY_AI_LIMIT = int(os.getenv("PUBLIC_DAILY_AI_LIMIT", "6") or "6")
 DEFAULT_GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash-lite").strip() or "gemini-2.5-flash-lite"
 ADMIN_PIN = os.getenv("ADMIN_PIN", "").strip()
-PROTECT_PUBLIC_WRITES = os.getenv("PROTECT_PUBLIC_WRITES", "false").strip().lower() == "true"
+PROTECT_PUBLIC_WRITES = True  # وضع الحماية العالمية: التعديل والإضافة والتحميل للمسؤول فقط
 
 ALLOWED_MODELS = {
     "gemini-2.5-flash-lite",
@@ -356,6 +356,11 @@ class ContactMessageRequest(BaseModel):
     contact: str = ""
     category: str = "تواصل بحثي"
     message: str
+
+
+class PoemCommentRequest(BaseModel):
+    name: str
+    text: str
 
 
 class EnrichGlossaryRequest(BaseModel):
@@ -725,6 +730,7 @@ class ArchiveManager:
             self.mongo_db["glossary"].create_index([("term", ASCENDING)])
             self.mongo_db["glossary"].create_index([("normalized_term", ASCENDING)])
             self.mongo_db["messages"].create_index([("created_at", DESCENDING)])
+            self.mongo_db["comments"].create_index([("poem_id", ASCENDING), ("created_at", DESCENDING)])
         except Exception:
             pass
 
@@ -746,6 +752,11 @@ class ArchiveManager:
                 "CREATE TABLE IF NOT EXISTS messages ("
                 "id TEXT PRIMARY KEY, name TEXT NOT NULL, contact TEXT, category TEXT, "
                 "message TEXT NOT NULL, created_at TEXT NOT NULL)"
+            )
+            conn.execute(
+                "CREATE TABLE IF NOT EXISTS comments ("
+                "id TEXT PRIMARY KEY, poem_id TEXT NOT NULL, name TEXT NOT NULL, "
+                "text TEXT NOT NULL, created_at TEXT NOT NULL)"
             )
             conn.commit()
 
@@ -1134,6 +1145,7 @@ class ArchiveManager:
             if deleted:
                 try:
                     self.mongo_db[RAG_COLLECTION_NAME].delete_many({"doc_id": f"poem::{record_id}"})
+                    self.mongo_db["comments"].delete_many({"poem_id": record_id})
                 except Exception:
                     pass
         else:
@@ -1172,6 +1184,10 @@ class ArchiveManager:
         deleted_poems = deleted_glossary = deleted_rag = 0
         if self.active_mode == "mongodb":
             deleted_poems = int(self.mongo_db["poems"].delete_many({}).deleted_count)
+            try:
+                self.mongo_db["comments"].delete_many({})
+            except Exception:
+                pass
             if include_glossary:
                 deleted_glossary = int(self.mongo_db["glossary"].delete_many({}).deleted_count)
             if include_rag:
@@ -1183,6 +1199,7 @@ class ArchiveManager:
         else:
             with sqlite3.connect(self.sqlite_path) as conn:
                 deleted_poems = int(conn.execute("DELETE FROM poems").rowcount)
+                conn.execute("DELETE FROM comments")
                 if include_glossary:
                     deleted_glossary = int(conn.execute("DELETE FROM glossary").rowcount)
                 conn.commit()
@@ -1270,6 +1287,52 @@ class ArchiveManager:
         if ok:
             self._invalidate_stats_cache()
         return ok
+
+    def add_comment(self, poem_id: str, name: str, text: str) -> Dict:
+        cid = str(uuid.uuid4())[:8]
+        now_iso = datetime.now().strftime("%Y-%m-%d %H:%M")
+        doc = {
+            "id": cid,
+            "poem_id": poem_id,
+            "name": name.strip()[:80],
+            "text": text.strip()[:800],
+            "created_at": now_iso,
+        }
+        if self.active_mode == "mongodb":
+            self.mongo_db["comments"].insert_one(dict(doc, _id=cid))
+        else:
+            with sqlite3.connect(self.sqlite_path) as conn:
+                conn.execute(
+                    "INSERT INTO comments (id, poem_id, name, text, created_at) VALUES (?, ?, ?, ?, ?)",
+                    (doc["id"], doc["poem_id"], doc["name"], doc["text"], doc["created_at"]),
+                )
+                conn.commit()
+        return doc
+
+    def list_comments(self, poem_id: str) -> List[Dict]:
+        items: List[Dict] = []
+        if self.active_mode == "mongodb":
+            for doc in self.mongo_db["comments"].find({"poem_id": poem_id}).sort("created_at", -1).limit(100):
+                doc["id"] = doc.get("id") or str(doc["_id"])
+                doc.pop("_id", None)
+                items.append(doc)
+        else:
+            with sqlite3.connect(self.sqlite_path) as conn:
+                conn.row_factory = sqlite3.Row
+                rows = conn.execute(
+                    "SELECT * FROM comments WHERE poem_id = ? ORDER BY created_at DESC LIMIT 100",
+                    (poem_id,),
+                ).fetchall()
+                items = [dict(r) for r in rows]
+        return items
+
+    def delete_comment(self, comment_id: str) -> bool:
+        if self.active_mode == "mongodb":
+            return self.mongo_db["comments"].delete_one({"$or": [{"_id": comment_id}, {"id": comment_id}]}).deleted_count > 0
+        with sqlite3.connect(self.sqlite_path) as conn:
+            cur = conn.execute("DELETE FROM comments WHERE id = ?", (comment_id,))
+            conn.commit()
+            return cur.rowcount > 0
 
     def get_stats(self) -> Dict:
         now = time.time()
@@ -1639,7 +1702,7 @@ def analyze_poem_multi_provider(poem_text: str, model_name: str, key_ctx: AIKeyC
     if key_ctx.preferred_provider == "local":
         return local_res, "المحرك العروضي المحلي", None
     if errors:
-        return local_res, "Local (Fallback)", "تم العرض بالمحرك العروضي المحلي لأن المزودين السحابيين مشغولون حالياً (يمكنك إدخال مفتاح مجاني من «مفتاحي»)."
+        return local_res, "Local (Fallback)", "تم العرض بالمحرك العروضي المحلي لأن المزودين السحابيين مشغولون حالياً."
     return local_res, "المحرك العروضي المحلي", "لا توجد مفاتيح ذكاء اصطناعي مفعّلة حالياً؛ تم التحليل بالمحرك العروضي المحلي المجاني."
 
 
@@ -1764,7 +1827,7 @@ def transcribe_audio_multi_provider(audio_bytes: bytes, filename: str, mime_type
                     return text, key_ctx.tag("gemini", used_model)
             except Exception as exc:
                 last_exc = exc
-    raise last_exc if last_exc else RuntimeError("يتطلب التفريغ الصوتي تفعيل مفتاح Groq أو Gemini المجاني (من الخادم أو من زر «مفتاحي»).")
+    raise last_exc if last_exc else RuntimeError("يتطلب التفريغ الصوتي تفعيل مفتاح Groq أو Gemini المجاني.")
 
 
 def ocr_with_groq_vision(images_data: List[Tuple[bytes, str]], api_key: str) -> Tuple[str, str]:
@@ -1813,7 +1876,7 @@ def ocr_images_multi_provider(images_data: List[Tuple[bytes, str]], model_name: 
                     return text, key_ctx.tag("groq", used_model)
             except Exception as exc:
                 last_exc = exc
-    raise last_exc if last_exc else RuntimeError("تتطلب قراءة الصور تفعيل مفتاح Gemini أو Groq المجاني (من الخادم أو من زر «مفتاحي»).")
+    raise last_exc if last_exc else RuntimeError("تتطلب قراءة الصور تفعيل مفتاح Gemini أو Groq المجاني.")
 
 
 def extract_pdf_multi_provider(raw: bytes, model_name: str, key_ctx: AIKeyContext) -> Tuple[str, str]:
@@ -1825,7 +1888,7 @@ def extract_pdf_multi_provider(raw: bytes, model_name: str, key_ctx: AIKeyContex
     if len(extracted) >= 15:
         return extracted, "pdf-text (محلي مجاني)"
     if not key_ctx.gemini_key:
-        raise ValueError("ملف PDF مصوّر ويتطلب مفتاح Google AI Studio المجاني (أضفه في الخادم أو عبر زر «مفتاحي»).")
+        raise ValueError("ملف PDF مصوّر ويتطلب مفتاح Google AI Studio المجاني.")
     prompt = "اقرأ جميع الأبيات والقصائد الحسانية في ملف PDF هذا واستخرجها بدقة مع الحفاظ على اللهجة الحسانية وحرف (گ)، وضع كل تافلويت في سطر مستقل وافصل بين القصائد بسطر فارغ، وأخرج النصوص فقط."
     text, used_model = run_gemini_on_media_bytes(raw, "application/pdf", ".pdf", prompt, model_name, key_ctx.gemini_key)
     return text, f"pdf-ocr • {key_ctx.tag('gemini', used_model)}"
@@ -1860,7 +1923,7 @@ def test_single_provider_key(provider: str, api_key: str) -> Dict:
 # =============================================================================
 # 8. تطبيق FastAPI وترويسات الأمان والـ SEO/GEO
 # =============================================================================
-app = FastAPI(title="ALBIDAN AI Lab — Academic Hassaniya Corpus API", version="4.2.0")
+app = FastAPI(title="ALBIDAN AI Lab — Academic Hassaniya Corpus API", version="5.0.0")
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 
 
@@ -1968,7 +2031,6 @@ def serve_poem_ssr(record_id: str, request: Request):
     {f'<div class="box ltr"><strong>Traduction Française:</strong><br>{html.escape(fr_trans)}</div>' if fr_trans else ''}
     <div class="actions">
       <a class="btn" href="{base_url}/">تصفح الديوان والمختبر التفاعلي</a>
-      <a class="btn btn-sec" href="{base_url}/api/export/poem/{quote(rec['id'])}.docx">تنزيل الوثيقة (Word)</a>
     </div>
   </article>
 </body>
@@ -2030,7 +2092,6 @@ def serve_llms_txt(request: Request):
 - Interactive Web Portal: {base_url}/
 - Full Poems JSON API: {base_url}/api/poems
 - Growing Hassaniya Glossary JSON API: {base_url}/api/glossary
-- Open JSONL Corpus Download: {base_url}/api/export/jsonl
 - XML Sitemap of Individual Poem Pages: {base_url}/sitemap.xml
 """
 
@@ -2040,12 +2101,20 @@ def serve_llms_txt(request: Request):
 # -----------------------------------------------------------------------------
 @app.get("/health")
 def health_check():
-    return {"status": "ok", "db_mode": archive.active_mode, "version": "4.2.0"}
+    return {"status": "ok", "db_mode": archive.active_mode, "version": "5.0.0"}
 
 
 @app.get("/api/stats")
-def api_stats():
-    return archive.get_stats()
+def api_stats(x_admin_pin: Optional[str] = Header(default=None)):
+    full = dict(archive.get_stats())
+    if is_valid_admin_pin(x_admin_pin):
+        return full
+    return {
+        "poems_count": full["poems_count"],
+        "lines_count": full["lines_count"],
+        "terms_count": full["terms_count"],
+        "ai_ready": full["ai_ready"],
+    }
 
 
 @app.get("/api/filters")
@@ -2074,7 +2143,8 @@ def api_admin_clean_archive(request: Request, x_admin_pin: Optional[str] = Heade
 
 
 @app.get("/api/ai/providers")
-def api_ai_providers():
+def api_ai_providers(request: Request, x_admin_pin: Optional[str] = Header(default=None)):
+    require_admin(x_admin_pin, request)
     return {
         "server_providers": {
             "groq": bool(GROQ_API_KEY),
@@ -2093,11 +2163,12 @@ def api_ai_providers():
 @app.post("/api/ai/test-keys")
 async def api_test_byok_keys(
     request: Request,
+    x_admin_pin: Optional[str] = Header(default=None),
     x_user_groq_key: Optional[str] = Header(default=None),
     x_user_gemini_key: Optional[str] = Header(default=None),
     x_user_openrouter_key: Optional[str] = Header(default=None),
 ):
-    rate_limiter.check_limit(request, "test_keys", max_requests=15, window_seconds=3600)
+    require_admin(x_admin_pin, request)
     results = {}
     if (x_user_groq_key or "").strip():
         results["groq"] = await run_in_threadpool(test_single_provider_key, "groq", x_user_groq_key.strip())
@@ -2169,22 +2240,23 @@ async def api_analyze(
     if not text:
         raise HTTPException(status_code=400, detail="يرجى إدخال بيت شعري واحد على الأقل.")
 
-    pref = req.preferred_provider if req.preferred_provider != "auto" else (x_preferred_provider or "auto")
-    key_ctx = AIKeyContext(x_user_groq_key, x_user_gemini_key, x_user_openrouter_key, pref)
+    is_admin = is_valid_admin_pin(x_admin_pin)
+    if is_admin:
+        pref = req.preferred_provider if req.preferred_provider != "auto" else (x_preferred_provider or "auto")
+        key_ctx = AIKeyContext(x_user_groq_key, x_user_gemini_key, x_user_openrouter_key, pref)
+    else:
+        key_ctx = AIKeyContext(None, None, None, "auto")
 
     if not req.use_ai or key_ctx.preferred_provider == "local":
         return {"source_engine": "المحرك العروضي المحلي", "warning": None, "analysis": local_engine.analyze(text)}
 
-    is_admin = is_valid_admin_pin(x_admin_pin)
-    if key_ctx.using_byok:
-        rate_limiter.check_limit(request, "byok_analyze", max_requests=120, window_seconds=3600)
-    elif not is_admin:
+    if not is_admin:
         try:
             rate_limiter.check_limit(request, "public_daily_ai", max_requests=PUBLIC_DAILY_AI_LIMIT, window_seconds=86400)
         except HTTPException:
             return {
                 "source_engine": "المحرك العروضي المحلي",
-                "warning": f"بلغت حصتك اليومية المجانية ({PUBLIC_DAILY_AI_LIMIT} تحليلات ذكية). تم التحليل بالمحرك المحلي؛ أضف مفتاح Groq أو Gemini مجاني عبر زر «مفتاحي» لفتح تحليل غير محدود!",
+                "warning": f"بلغت حصتك اليومية المجانية للتحليل الذكي ({PUBLIC_DAILY_AI_LIMIT} تحليلات). تم التحليل بالمحرك العروضي المحلي المجاني، وستتجدد حصتك الذكية غداً.",
                 "analysis": local_engine.analyze(text),
             }
 
@@ -2204,11 +2276,12 @@ async def api_transcribe(
     x_user_openrouter_key: Optional[str] = Header(default=None),
     x_preferred_provider: Optional[str] = Header(default="auto"),
 ):
-    key_ctx = AIKeyContext(x_user_groq_key, x_user_gemini_key, x_user_openrouter_key, x_preferred_provider)
-    if not is_valid_admin_pin(x_admin_pin) and not key_ctx.using_byok:
+    is_admin = is_valid_admin_pin(x_admin_pin)
+    key_ctx = AIKeyContext(x_user_groq_key, x_user_gemini_key, x_user_openrouter_key, x_preferred_provider) if is_admin else AIKeyContext(None, None, None, "auto")
+    if not is_admin:
         rate_limiter.check_limit(request, "ai_media", max_requests=8, window_seconds=86400)
     if not (key_ctx.groq_key or key_ctx.gemini_key):
-        raise HTTPException(status_code=400, detail="يتطلب التفريغ الصوتي مفتاح Groq أو Gemini مجاني (من إعدادات الخادم أو عبر زر «مفتاحي»).")
+        raise HTTPException(status_code=400, detail="يتطلب التفريغ الصوتي مفتاح Groq أو Gemini مجاني.")
     audio_bytes = await file.read()
     if not audio_bytes:
         raise HTTPException(status_code=400, detail="الملف الصوتي فارغ.")
@@ -2242,11 +2315,12 @@ async def api_ocr_images(
     x_user_openrouter_key: Optional[str] = Header(default=None),
     x_preferred_provider: Optional[str] = Header(default="auto"),
 ):
-    key_ctx = AIKeyContext(x_user_groq_key, x_user_gemini_key, x_user_openrouter_key, x_preferred_provider)
-    if not is_valid_admin_pin(x_admin_pin) and not key_ctx.using_byok:
+    is_admin = is_valid_admin_pin(x_admin_pin)
+    key_ctx = AIKeyContext(x_user_groq_key, x_user_gemini_key, x_user_openrouter_key, x_preferred_provider) if is_admin else AIKeyContext(None, None, None, "auto")
+    if not is_admin:
         rate_limiter.check_limit(request, "ai_media", max_requests=10, window_seconds=86400)
     if not (key_ctx.gemini_key or key_ctx.groq_key):
-        raise HTTPException(status_code=400, detail="تتطلب قراءة الصور مفتاح Gemini أو Groq مجاني (من الخادم أو عبر زر «مفتاحي»).")
+        raise HTTPException(status_code=400, detail="تتطلب قراءة الصور مفتاح Gemini أو Groq مجاني.")
     if not files or len(files) > 6:
         raise HTTPException(status_code=400, detail="يمكن رفع من صورة واحدة إلى 6 صور في المرة الواحدة.")
     images_data, total_size = [], 0
@@ -2281,8 +2355,9 @@ async def api_import_file(
     x_user_openrouter_key: Optional[str] = Header(default=None),
     x_preferred_provider: Optional[str] = Header(default="auto"),
 ):
-    key_ctx = AIKeyContext(x_user_groq_key, x_user_gemini_key, x_user_openrouter_key, x_preferred_provider)
-    if not is_valid_admin_pin(x_admin_pin) and not key_ctx.using_byok:
+    is_admin = is_valid_admin_pin(x_admin_pin)
+    key_ctx = AIKeyContext(x_user_groq_key, x_user_gemini_key, x_user_openrouter_key, x_preferred_provider) if is_admin else AIKeyContext(None, None, None, "auto")
+    if not is_admin:
         rate_limiter.check_limit(request, "ai_media", max_requests=15, window_seconds=86400)
     raw = await file.read()
     if not raw:
@@ -2494,8 +2569,33 @@ def api_delete_message(msg_id: str, request: Request, x_admin_pin: Optional[str]
     return {"deleted": True, "id": msg_id}
 
 
+@app.get("/api/poems/{record_id}/comments")
+def api_list_poem_comments(record_id: str):
+    return {"items": archive.list_comments(record_id)}
+
+
+@app.post("/api/poems/{record_id}/comments")
+def api_add_poem_comment(record_id: str, req: PoemCommentRequest, request: Request):
+    rate_limiter.check_limit(request, "comments", max_requests=10, window_seconds=3600)
+    if not req.name.strip() or not req.text.strip():
+        raise HTTPException(status_code=400, detail="يرجى كتابة الاسم ونص التعليق.")
+    if not archive.get_poem(record_id):
+        raise HTTPException(status_code=404, detail="القصيدة غير موجودة.")
+    comment = archive.add_comment(record_id, req.name, req.text)
+    return {"item": comment, "message": "تم نشر تعليقك بنجاح!"}
+
+
+@app.delete("/api/comments/{comment_id}")
+def api_delete_comment(comment_id: str, request: Request, x_admin_pin: Optional[str] = Header(default=None)):
+    require_admin(x_admin_pin, request)
+    if not archive.delete_comment(comment_id):
+        raise HTTPException(status_code=404, detail="التعليق غير موجود.")
+    return {"deleted": True, "id": comment_id}
+
+
 @app.get("/api/export/glossary.docx")
-def api_export_glossary_docx(q: str = Query("")):
+def api_export_glossary_docx(request: Request, q: str = Query(""), x_admin_pin: Optional[str] = Header(default=None)):
+    require_admin(x_admin_pin, request)
     items = archive.list_glossary(q=q)
     doc = create_base_arabic_doc("المعجم الحساني المتنامي", f"تاريخ التصدير: {datetime.now().strftime('%Y-%m-%d')}  |  عدد المفردات الموثقة: {len(items)}")
     tbl = doc.add_table(rows=1, cols=4)
@@ -2517,14 +2617,16 @@ def api_export_glossary_docx(q: str = Query("")):
 
 
 @app.post("/api/export/analysis.docx")
-def api_export_analysis_docx(req: ExportAnalysisDocxRequest):
+def api_export_analysis_docx(req: ExportAnalysisDocxRequest, request: Request, x_admin_pin: Optional[str] = Header(default=None)):
+    require_admin(x_admin_pin, request)
     doc = create_base_arabic_doc("تقرير التحليل العروضي واللساني", f"تاريخ الإصدار: {datetime.now().strftime('%Y-%m-%d')}")
     append_poem_section_to_doc(doc, req.title, req.poet, req.region, req.poem_text, req.analysis)
     return doc_to_stream(doc, "albidan_poem_analysis.docx")
 
 
 @app.get("/api/export/poem/{record_id}.docx")
-def api_export_single_poem_docx(record_id: str):
+def api_export_single_poem_docx(record_id: str, request: Request, x_admin_pin: Optional[str] = Header(default=None)):
+    require_admin(x_admin_pin, request)
     rec = archive.get_poem(record_id)
     if not rec:
         raise HTTPException(status_code=404, detail="القصيدة غير موجودة.")
@@ -2534,7 +2636,8 @@ def api_export_single_poem_docx(record_id: str):
 
 
 @app.get("/api/export/poems.docx")
-def api_export_all_poems_docx(q: str = Query(""), poem_type: str = Query("الكل")):
+def api_export_all_poems_docx(request: Request, q: str = Query(""), poem_type: str = Query("الكل"), x_admin_pin: Optional[str] = Header(default=None)):
+    require_admin(x_admin_pin, request)
     poems = archive.list_poems(q=q, poem_type=poem_type)
     doc = create_base_arabic_doc("المدونة الحسانية المفتوحة — ديوان النصوص الموثقة", f"تاريخ التصدير: {datetime.now().strftime('%Y-%m-%d')}  |  عدد القصائد: {len(poems)}")
     for idx, rec in enumerate(poems):
@@ -2545,7 +2648,8 @@ def api_export_all_poems_docx(q: str = Query(""), poem_type: str = Query("الك
 
 
 @app.get("/api/export/jsonl")
-def api_export_jsonl():
+def api_export_jsonl(request: Request, x_admin_pin: Optional[str] = Header(default=None)):
+    require_admin(x_admin_pin, request)
     content = "\n".join(json.dumps(p, ensure_ascii=False) for p in archive.list_poems())
     return StreamingResponse(
         io.BytesIO(content.encode("utf-8")),
