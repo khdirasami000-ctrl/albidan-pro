@@ -269,7 +269,41 @@
 
     /* المختبر */
     .lab-grid { display: grid; grid-template-columns: 1.05fr 1fr; gap: 1.2rem; align-items: start; }
-    .ingest-bar { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 0.8rem; }
+    /* إخفاء أدوات الإدارة والتصدير والمفاتيح والبيانات التقنية تماماً عن الزوار */
+    body:not(.is-admin) .admin-only { display: none !important; }
+
+    .ingest-bar { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 0.8rem; }
+    body.is-admin .ingest-bar { grid-template-columns: repeat(4, 1fr); }
+
+    /* نافذة مشاركة البطاقة المصوّرة (واتساب / فيسبوك / إنستغرام) */
+    .share-preview-wrap {
+      display: flex; justify-content: center; background: var(--bg-soft);
+      border: 1px solid var(--border); border-radius: 14px; padding: 10px; margin-bottom: 0.9rem;
+    }
+    .share-preview-wrap img {
+      width: 100%; max-width: 340px; height: auto; border-radius: 10px;
+      border: 1px solid var(--border-strong); box-shadow: var(--shadow); display: block;
+    }
+    .share-theme-row { display: flex; gap: 7px; justify-content: center; margin-bottom: 0.9rem; flex-wrap: wrap; }
+    .share-actions-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .share-btn-wa { background: rgba(34, 197, 94, 0.14); color: #4ADE80; border-color: rgba(34, 197, 94, 0.35); }
+    .share-btn-wa:hover { background: #16A34A; color: #FFFFFF; }
+    .share-btn-fb { background: rgba(59, 130, 246, 0.14); color: #60A5FA; border-color: rgba(59, 130, 246, 0.35); }
+    .share-btn-fb:hover { background: #1877F2; color: #FFFFFF; }
+    .share-btn-ig { background: linear-gradient(135deg, rgba(225, 48, 108, 0.18), rgba(247, 119, 55, 0.18)); color: #F472B6; border-color: rgba(225, 48, 108, 0.38); }
+    .share-btn-ig:hover { background: linear-gradient(135deg, #E1306C, #F77737); color: #FFFFFF; }
+    [data-theme="light"] .share-btn-wa { color: #15803D; }
+    [data-theme="light"] .share-btn-fb { color: #1D4ED8; }
+    [data-theme="light"] .share-btn-ig { color: #BE185D; }
+
+    /* قسم التعليقات داخل نافذة القراءة */
+    .comments-section { margin-top: 1.25rem; padding-top: 1rem; border-top: 1px solid var(--border); }
+    .comment-item {
+      background: var(--bg-soft); border: 1px solid var(--border); border-radius: 11px;
+      padding: 0.75rem 0.9rem; margin-bottom: 0.6rem;
+    }
+    .comment-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 4px; }
+    .comment-form { display: grid; gap: 7px; margin-top: 0.8rem; }
     .ingest-btn {
       display: flex; flex-direction: column; align-items: center; justify-content: center;
       gap: 5px; padding: 0.75rem 0.45rem; border-radius: 11px;
@@ -530,7 +564,7 @@
       .reader-poem-body { font-size: 1.32rem; line-height: 2.15; padding: 1.1rem 0.7rem; }
     }
     @media (max-width: 680px) {
-      .ingest-bar, .meta-grid { grid-template-columns: 1fr 1fr; }
+      .ingest-bar, .meta-grid, .share-actions-grid { grid-template-columns: 1fr 1fr; } body:not(.is-admin) .ingest-bar { grid-template-columns: repeat(3, 1fr); }
       .batch-row-grid, .rag-filter-grid { grid-template-columns: 1fr; }
       .founder-card { flex-direction: column; text-align: center; }
       .social-row { justify-content: center; }
@@ -566,11 +600,11 @@
       <div class="nav-actions">
         <button class="icon-btn" onclick="openSearchModal()" title="بحث شامل (Ctrl+K)"><i data-lucide="search"></i></button>
         <button class="icon-btn" id="themeBtn" onclick="toggleTheme()" title="تبديل المظهر"><i data-lucide="sun"></i></button>
-        <button class="icon-btn" id="byokNavBtn" onclick="openByokModal()" title="مفتاح الباحث المجاني (BYOK) وإعدادات المزودين"><i data-lucide="key-round"></i> <span class="hide-xs" id="byokNavLabel">مفتاحي</span></button>
-        <button class="icon-btn" id="adminBtn" onclick="handleAdminClick()"><i data-lucide="lock"></i> <span class="hide-xs">المشرف</span></button>
-        <button class="icon-btn" id="adminToolsBtn" style="display:none" onclick="openAdminToolsModal()" title="أدوات صيانة الأرشيف والمعجم"><i data-lucide="wrench"></i> <span class="hide-xs">صيانة</span></button>
-        <button class="icon-btn" id="inboxBtn" style="display:none" onclick="openInboxModal()"><i data-lucide="mail"></i> (<span id="msgCountBadge">0</span>)</button>
-        <span class="icon-btn hide-xs" id="serverBadge"><span class="status-dot"></span> جاري الاتصال...</span>
+        <button class="icon-btn admin-only" id="byokNavBtn" onclick="openByokModal()" title="مفاتيح الذكاء الاصطناعي وإعدادات المزودين (للمسؤول)"><i data-lucide="key-round"></i> <span class="hide-xs" id="byokNavLabel">المفاتيح</span></button>
+        <button class="icon-btn admin-only" id="adminToolsBtn" onclick="openAdminToolsModal()" title="أدوات صيانة الأرشيف والمعجم"><i data-lucide="wrench"></i> <span class="hide-xs">صيانة</span></button>
+        <button class="icon-btn admin-only" id="inboxBtn" onclick="openInboxModal()" title="رسائل ومساهمات الباحثين"><i data-lucide="mail"></i> (<span id="msgCountBadge">0</span>)</button>
+        <span class="icon-btn hide-xs admin-only" id="serverBadge"><span class="status-dot"></span> متصل</span>
+        <button class="icon-btn admin-only admin-on" id="adminBtn" onclick="handleAdminClick()" title="الخروج من وضع المسؤول"><i data-lucide="log-out"></i> <span class="hide-xs">خروج</span></button>
         <button class="icon-btn menu-toggle" onclick="toggleMobileMenu()" aria-label="القائمة"><i data-lucide="menu"></i></button>
       </div>
     </div>
@@ -648,11 +682,11 @@
       <div class="page-head">
         <div>
           <h2><i data-lucide="flask-conical"></i> المختبر العروضي والرقمنة</h2>
-          <p>اكتب قصيدة، صوّر مخطوطاً، فرّغ تسجيلاً صوتياً، أو استورد ديوان Word كاملاً</p>
+          <p>اكتب قصيدة، صوّر مخطوطاً، فرّغ تسجيلاً صوتياً، أو استورد ملف Word أو PDF واحد للتحليل الفوري</p>
         </div>
-        <div style="display:flex;gap:7px;flex-wrap:wrap;align-items:center">
+        <div class="admin-only" style="display:flex;gap:7px;flex-wrap:wrap;align-items:center">
           <button class="btn btn-secondary btn-sm" id="labByokBtn" onclick="openByokModal()">
-            <i data-lucide="key-round"></i> <span id="labByokLabel">مفتاح الباحث المجاني (BYOK)</span>
+            <i data-lucide="key-round"></i> <span id="labByokLabel">مفاتيح الذكاء الاصطناعي</span>
           </button>
           <button class="btn btn-secondary btn-sm" onclick="document.getElementById('advancedModelBox').classList.toggle('open')">
             <i data-lucide="sliders-horizontal"></i> إعدادات المزود
@@ -660,7 +694,7 @@
         </div>
       </div>
 
-      <div class="advanced-model-box" id="advancedModelBox">
+      <div class="advanced-model-box admin-only" id="advancedModelBox">
         <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:10px;align-items:end">
           <div>
             <label style="font-size:0.78rem;color:var(--muted);display:block;margin-bottom:5px">مزود الذكاء الاصطناعي المفضّل:</label>
@@ -691,7 +725,7 @@
           <input type="file" id="audioFileInput" accept="audio/*,.mp3,.wav,.m4a,.mp4,.aac,.ogg,.oga,.opus,.webm,.flac" style="display:none" onchange="handleAudioTranscribe()" />
 
           <div class="ingest-bar">
-            <button class="ingest-btn highlight" onclick="openBatchModal()"><i data-lucide="library"></i> عدة قصائد (Word)<span>حفظ ديوان دفعة واحدة</span></button>
+            <button class="ingest-btn highlight admin-only" onclick="openBatchModal()"><i data-lucide="library"></i> عدة قصائد (Word)<span>حفظ ديوان دفعة واحدة</span></button>
             <button class="ingest-btn" id="ocrBtn" onclick="document.getElementById('ocrImageInput').click()"><i data-lucide="camera"></i> تصوير / صورة<span>ضغط تلقائي وسريع</span></button>
             <button class="ingest-btn" id="docBtn" onclick="document.getElementById('docFileInput').click()"><i data-lucide="file-text"></i> ملف واحد<span>Word أو PDF</span></button>
             <button class="ingest-btn" id="audioBtn" onclick="document.getElementById('audioFileInput').click()"><i data-lucide="mic"></i> تفريغ صوتي<span>MP3 / M4A / واتساب</span></button>
@@ -723,16 +757,16 @@
           <div class="tabs">
             <button class="tab-btn active" onclick="switchLabTab('prosody', this)">العروض والتقطيع</button>
             <button class="tab-btn" onclick="switchLabTab('trans', this)">الترجمة والمعجم</button>
-            <button class="tab-btn" onclick="switchLabTab('export', this)">التوثيق والتصدير</button>
+            <button class="tab-btn" onclick="switchLabTab('export', this)">المشاركة والتوثيق</button>
           </div>
 
           <div id="resultsEmpty" style="text-align:center;padding:3rem 1rem;color:var(--muted);font-size:0.88rem">
-            أدخل قصيدة أو صوّر صفحة كتاب ثم اضغط <strong>«بدء التحليل العروضي واللساني»</strong> لعرض التقطيع الصوتي، المفردات، وتصدير تقرير Word أو PDF.
+            أدخل قصيدة أو صوّر صفحة كتاب أو فرّغ تسجيلاً صوتياً ثم اضغط <strong>«بدء التحليل العروضي واللساني»</strong> لعرض التقطيع الصوتي، المفردات، ومشاركة قصيدتك كبطاقة مصوّرة.
           </div>
 
           <div id="resultsContent" style="display:none">
             <div id="lab-tab-prosody" class="tab-panel active">
-              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:0.65rem;flex-wrap:wrap;gap:6px"><span class="pill-tag pill-success" id="resEngineBadge">المحرك: —</span></div>
+              <div class="admin-only" style="display:flex;justify-content:space-between;align-items:center;margin-bottom:0.65rem;flex-wrap:wrap;gap:6px"><span class="pill-tag pill-success" id="resEngineBadge">المحرك: —</span></div>
               <div class="meta-grid">
                 <div class="meta-box"><small>وحدة / جنس «لغن»</small><strong id="resType">—</strong></div>
                 <div class="meta-box"><small>البَتْ (البحر)</small><strong id="resMeter">—</strong></div>
@@ -773,15 +807,19 @@
 
             <div id="lab-tab-export" class="tab-panel">
               <div style="display:grid;gap:8px;margin-bottom:0.9rem">
-                <input type="text" id="saveTitle" oninput="updateCitation()" placeholder="عنوان القصيدة للتوثيق والتصدير" />
+                <input type="text" id="saveTitle" oninput="updateCitation()" placeholder="عنوان القصيدة (للبطاقة المصوّرة والاستشهاد)" />
                 <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
                   <input type="text" id="savePoet" oninput="updateCitation()" placeholder="الشاعر / الراوي" />
                   <input type="text" id="saveRegion" value="بوجدور — الصحراء المغربية" placeholder="المنطقة / المصدر" />
                 </div>
-                <button class="btn btn-primary" onclick="savePoemToArchive()"><i data-lucide="save"></i> حفظ في المدونة وتحديث المعجم</button>
-                <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
-                  <button class="btn btn-secondary" onclick="exportCurrentAnalysisDocx()"><i data-lucide="file-down"></i> تنزيل التقرير (Word)</button>
-                  <button class="btn btn-secondary" onclick="exportCurrentAnalysisPDF()"><i data-lucide="printer"></i> تنزيل / طباعة (PDF)</button>
+                <button class="btn btn-primary" onclick="openShareCardFromLab()"><i data-lucide="share-2"></i> مشاركة كصورة (واتساب / فيسبوك / إنستغرام)</button>
+                <button class="btn btn-secondary" onclick="scrollToFounder()"><i data-lucide="send"></i> إرسال هذه القصيدة للمسؤول لتوثيقها</button>
+                <div class="admin-only" style="display:grid;gap:8px;margin-top:4px;padding-top:8px;border-top:1px dashed var(--border)">
+                  <button class="btn btn-primary" onclick="savePoemToArchive()"><i data-lucide="save"></i> حفظ في المدونة وتحديث المعجم (للمسؤول)</button>
+                  <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+                    <button class="btn btn-secondary" onclick="exportCurrentAnalysisDocx()"><i data-lucide="file-down"></i> تنزيل التقرير (Word)</button>
+                    <button class="btn btn-secondary" onclick="exportCurrentAnalysisPDF()"><i data-lucide="printer"></i> تنزيل / طباعة (PDF)</button>
+                  </div>
                 </div>
               </div>
               <div style="border-top:1px solid var(--border);padding-top:0.8rem">
@@ -811,7 +849,7 @@
         </div>
         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
           <span class="pill-tag" id="ragHealthBadge">جاري فحص الذاكرة المعرفية...</span>
-          <button class="btn btn-secondary btn-sm" id="ragSyncBtn" onclick="syncRagArchive()"><i data-lucide="refresh-cw"></i> مزامنة الأرشيف</button>
+          <button class="btn btn-secondary btn-sm admin-only" id="ragSyncBtn" onclick="syncRagArchive()"><i data-lucide="refresh-cw"></i> مزامنة الأرشيف</button>
         </div>
       </div>
 
@@ -865,7 +903,7 @@
               </div>
               <div style="display:flex;gap:6px">
                 <button class="btn btn-secondary btn-sm" onclick="copyText(document.getElementById('ragAnswerText').innerText)"><i data-lucide="copy"></i> نسخ الإجابة</button>
-                <button class="btn btn-secondary btn-sm" onclick="exportRagAnswerPDF()"><i data-lucide="printer"></i> طباعة PDF</button>
+                <button class="btn btn-secondary btn-sm admin-only" onclick="exportRagAnswerPDF()"><i data-lucide="printer"></i> طباعة PDF</button>
               </div>
             </div>
             <div id="ragVerifyNotes" style="font-size:0.78rem;color:var(--muted);margin-top:0.45rem"></div>
@@ -893,10 +931,10 @@
             <option value="تبراع">تبراع</option>
             <option value="طلعة">طلعة</option>
           </select>
-          <button class="btn btn-primary btn-sm" onclick="openBatchModal()"><i data-lucide="upload"></i> استيراد Word</button>
-          <button class="btn btn-secondary btn-sm" onclick="exportArchiveDocx()"><i data-lucide="file-down"></i> Word</button>
-          <button class="btn btn-secondary btn-sm" onclick="exportArchivePDF()"><i data-lucide="printer"></i> PDF</button>
-          <a href="/api/export/jsonl" class="btn btn-secondary btn-sm">JSONL</a>
+          <button class="btn btn-primary btn-sm admin-only" onclick="openBatchModal()"><i data-lucide="upload"></i> استيراد Word</button>
+          <button class="btn btn-secondary btn-sm admin-only" onclick="exportArchiveDocx()"><i data-lucide="file-down"></i> Word</button>
+          <button class="btn btn-secondary btn-sm admin-only" onclick="exportArchivePDF()"><i data-lucide="printer"></i> PDF</button>
+          <button class="btn btn-secondary btn-sm admin-only" onclick="exportArchiveJsonl()">JSONL</button>
         </div>
       </div>
 
@@ -926,12 +964,12 @@
       <div class="page-head">
         <div>
           <h2><i data-lucide="book-open"></i> المعجم الحساني المتنامي</h2>
-          <p>مسرد علمي يتوسع تلقائياً مع كل قصيدة موثّقة — جاهز للتنزيل بصيغة Word أو PDF</p>
+          <p>مسرد علمي تفاعلي يتوسع تلقائياً مع كل قصيدة موثّقة في ديوان «لغن» الحساني</p>
         </div>
         <div style="display:flex;gap:7px;flex-wrap:wrap">
-          <input type="text" id="glossarySearch" placeholder="ابحث عن مفردة أو معنى..." style="width:210px" oninput="loadGlossary()" />
-          <button class="btn btn-primary btn-sm" onclick="exportGlossaryDocx()"><i data-lucide="file-down"></i> تصدير المعجم (Word)</button>
-          <button class="btn btn-secondary btn-sm" onclick="exportGlossaryPDF()"><i data-lucide="printer"></i> تصدير (PDF)</button>
+          <input type="text" id="glossarySearch" placeholder="ابحث عن مفردة أو معنى..." style="width:230px" oninput="loadGlossary()" />
+          <button class="btn btn-primary btn-sm admin-only" onclick="exportGlossaryDocx()"><i data-lucide="file-down"></i> تصدير المعجم (Word)</button>
+          <button class="btn btn-secondary btn-sm admin-only" onclick="exportGlossaryPDF()"><i data-lucide="printer"></i> تصدير (PDF)</button>
         </div>
       </div>
       <div class="table-wrap">
@@ -954,7 +992,7 @@
           <h2><i data-lucide="ruler"></i> المرجع العروضي والمنهجي لشعر «لغن» الحساني</h2>
           <p>دليل معياري يضبط بحور «لَبْتُوتَة» (مفردها «بَتْ»)، عدّ المتحركات في «التافلويت»، وحدات «لغن»، والظّهر الموسيقي</p>
         </div>
-        <button class="btn btn-secondary btn-sm" onclick="exportMethodologyPDF()"><i data-lucide="printer"></i> طباعة الدليل (PDF)</button>
+        <button class="btn btn-secondary btn-sm admin-only" onclick="exportMethodologyPDF()"><i data-lucide="printer"></i> طباعة الدليل (PDF)</button>
       </div>
 
       <div class="ref-grid" style="margin-bottom:1.25rem">
@@ -984,7 +1022,7 @@
           <ul>
             <li><strong>حرف الگاف (گ):</strong> يُعتمد حصراً لتمثيل القاف المعقودة الحسانية (گلب، گال، المزارگ، الدگسري) تمييزاً لها عن القاف الفصيحة.</li>
             <li><strong>السواكن والمدود:</strong> تُهمل السواكن وحروف المد الساكنة (ا، و، ي) في عدّ المتحركات وتُضمّ إلى المتحرك قبلها في التقطيع الإيقاعي.</li>
-            <li><strong>الاستيراد والتصدير:</strong> لتفريغ ديوان Word طويل بدقة، افصل بين القصائد بسطر فارغ أو علامة <code>---</code>؛ وتُصدَّر المدونة والمعجم بصيغ <strong>Word</strong> و<strong>PDF</strong> و<strong>JSONL</strong>.</li>
+            <li><strong>المشاركة والتوثيق العلمي:</strong> يُتاح للباحثين تصفح النصوص، الاستشهاد الأكاديمي الموثّق (APA / MLA / BibTeX)، ومشاركة الأبيات كبطاقات مصوّرة عبر منصات التواصل.</li>
           </ul>
         </div>
       </div>
@@ -1130,7 +1168,9 @@
   </main>
 
   <footer>
-    <div class="container"><strong style="color:var(--gold-light)">مختبر البيظان للذكاء الاصطناعي — ALBIDAN AI LAB</strong> • © 2026 فكرة وتطوير أڭــار الحبيب</div>
+    <div class="container" id="footerAdminTrigger" onclick="handleSecretAdminTap()" style="user-select:none">
+      <strong style="color:var(--gold-light)">مختبر البيظان للذكاء الاصطناعي — ALBIDAN AI LAB</strong> • © 2026 فكرة وتطوير أڭــار الحبيب
+    </div>
   </footer>
 
   <!-- نافذة القراءة والتأمل التفاعلية (Zen Reader) -->
@@ -1169,16 +1209,32 @@
       </div>
 
       <div style="display:flex;flex-wrap:wrap;gap:7px;margin:1rem 0;padding-top:0.9rem;border-top:1px solid var(--border)">
-        <button class="btn btn-primary btn-sm" id="readerOpenLabBtn"><i data-lucide="flask-conical"></i> تحليل عروضي في المختبر</button>
-        <button class="btn btn-secondary btn-sm" id="readerCopyBtn"><i data-lucide="copy"></i> نسخ القصيدة</button>
+        <button class="btn btn-primary btn-sm" id="readerShareBtn"><i data-lucide="share-2"></i> مشاركة كصورة (واتساب / فيسبوك / إنستغرام)</button>
         <button class="btn btn-secondary btn-sm" id="readerCiteBtn"><i data-lucide="graduation-cap"></i> نسخ التوثيق (APA)</button>
-        <a class="btn btn-secondary btn-sm" id="readerWordBtn" href="#"><i data-lucide="file-down"></i> Word</a>
-        <button class="btn btn-secondary btn-sm" id="readerPdfBtn"><i data-lucide="printer"></i> PDF</button>
-        <button class="btn btn-secondary btn-sm" id="readerPngBtn"><i data-lucide="image"></i> بطاقة مصوّرة</button>
+        <button class="btn btn-secondary btn-sm admin-only" id="readerOpenLabBtn"><i data-lucide="flask-conical"></i> المختبر</button>
+        <button class="btn btn-secondary btn-sm admin-only" id="readerWordBtn"><i data-lucide="file-down"></i> Word</button>
+        <button class="btn btn-secondary btn-sm admin-only" id="readerPdfBtn"><i data-lucide="printer"></i> PDF</button>
+      </div>
+
+      <!-- قسم التعليقات والمناقشات على القصيدة -->
+      <div class="comments-section" id="readerCommentsWrap">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:0.7rem">
+          <strong style="font-size:0.94rem;color:var(--gold-light);display:flex;align-items:center;gap:6px">
+            <i data-lucide="message-square"></i> التعليقات والمناقشات (<span id="readerCommentsCount">0</span>)
+          </strong>
+        </div>
+        <div id="readerCommentsList"></div>
+        <form class="comment-form" onsubmit="submitPoemComment(event)">
+          <input type="text" id="commentAuthorInput" required maxlength="80" placeholder="اسمك الكامل *" />
+          <textarea id="commentTextInput" required rows="2" maxlength="800" placeholder="أضف تعليقك، قراءتك الأدبية، أو رواية أخرى للأبيات..."></textarea>
+          <button type="submit" class="btn btn-secondary btn-sm" id="commentSubmitBtn" style="justify-self:start">
+            <i data-lucide="send"></i> نشر التعليق
+          </button>
+        </form>
       </div>
 
       <div id="readerRelatedWrap" style="margin-top:1.1rem;padding-top:0.9rem;border-top:1px dashed var(--border);display:none">
-        <div style="font-size:0.86rem;font-weight:700;color:var(--gold-light)">تابع الغوص — قصائد على نفس البحر أو لنفس الشاعر:</div>
+        <div style="font-size:0.86rem;font-weight:700;color:var(--gold-light)">تابع الغوص — قصائد على نفس البَتْ أو لنفس الشاعر:</div>
         <div class="related-strip" id="readerRelatedStrip"></div>
       </div>
     </div>
@@ -1409,6 +1465,36 @@
     </div>
   </div>
 
+    <!-- نافذة معاينة ومشاركة البطاقة الشعرية المصوّرة (واتساب / فيسبوك / إنستغرام) -->
+  <div class="modal-backdrop" id="shareCardModal" onclick="if(event.target===this) closeModal('shareCardModal')">
+    <div class="modal-box" style="max-width:500px">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:0.85rem">
+        <strong style="display:flex;align-items:center;gap:7px"><i data-lucide="image" style="color:var(--gold-light)"></i> مشاركة القصيدة كبطاقة مصوّرة</strong>
+        <button class="btn btn-secondary btn-sm" onclick="closeModal('shareCardModal')">إغلاق</button>
+      </div>
+
+      <div class="share-theme-row">
+        <button class="btn btn-secondary btn-sm" id="shareThemeDarkBtn" onclick="setShareCardTheme('dark')">الليلي الذهبي</button>
+        <button class="btn btn-secondary btn-sm" id="shareThemeLightBtn" onclick="setShareCardTheme('light')">المخطوط الصحراوي</button>
+      </div>
+
+      <div class="share-preview-wrap">
+        <img id="sharePreviewImg" alt="معاينة البطاقة الشعرية" />
+      </div>
+
+      <button class="btn btn-primary" style="width:100%;margin-bottom:8px" onclick="shareCardNative()">
+        <i data-lucide="share-2"></i> مشاركة الصورة مباشرة (إنستغرام / واتساب / فيسبوك)
+      </button>
+
+      <div class="share-actions-grid">
+        <button class="btn btn-sm share-btn-wa" onclick="shareCardToWhatsApp()"><i data-lucide="message-circle"></i> واتساب</button>
+        <button class="btn btn-sm share-btn-fb" onclick="shareCardToFacebook()"><i data-lucide="share"></i> فيسبوك</button>
+        <button class="btn btn-sm share-btn-ig" onclick="shareCardToInstagram()"><i data-lucide="instagram"></i> إنستغرام (حفظ الصورة)</button>
+        <button class="btn btn-secondary btn-sm" onclick="downloadCurrentShareCard()"><i data-lucide="download"></i> حفظ الصورة PNG</button>
+      </div>
+    </div>
+  </div>
+
   <div class="toast" id="toast"></div>
 
   <script>
@@ -1444,6 +1530,8 @@
     let citeFormat = "APA", adminPin = sessionStorage.getItem("albidan_admin_pin") || "", editingPoemId = null, captchaA = 3, captchaB = 4;
     let activeMeterFilter = "", readerFontRem = 1.55;
     const selectedPoemIds = new Set();
+    let activeReaderPoemId = null, currentShareData = null, shareCardTheme = "dark", currentShareDataUrl = "";
+    let secretTapCount = 0, secretTapTimer = null;
 
     const escapeHtml = s => String(s ?? "").replace(/[&<>"']/g, m => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[m]));
     const normSearch = s => String(s ?? "").replace(/[\u0617-\u061A\u064B-\u0652\u0670\u0640]/g, "").replace(/[أإآ]/g, "ا").replace(/[ݣڭڨ]/g, "گ").toLowerCase();
@@ -1547,9 +1635,10 @@
                 <span>${escapeHtml(p.poet || "تراث شفهي")}</span> •
                 <span>${escapeHtml(p.dominant_meter || "—")}</span>
               </div>
-              <div style="display:flex;gap:7px;margin-top:auto;padding-top:6px">
+              <div style="display:flex;gap:7px;margin-top:auto;padding-top:6px;flex-wrap:wrap">
                 <button class="btn btn-primary btn-sm" onclick="openZenReaderById('${pid}')"><i data-lucide="book-open"></i> قراءة وتأمل</button>
-                <button class="btn btn-secondary btn-sm" onclick="openPoemInLabById('${pid}')"><i data-lucide="flask-conical"></i> التقطيع العروضي</button>
+                <button class="btn btn-secondary btn-sm" onclick="openShareCardById('${pid}')"><i data-lucide="share-2"></i> مشاركة كصورة</button>
+                <button class="btn btn-secondary btn-sm admin-only" onclick="openPoemInLabById('${pid}')"><i data-lucide="flask-conical"></i> المختبر</button>
               </div>
             </article>`;
         }).join("");
@@ -1636,12 +1725,13 @@
       document.getElementById("readerContextBox").style.display = ctx ? "block" : "none";
       document.getElementById("readerContextText").textContent = ctx;
 
+      activeReaderPoemId = rec.id;
+      document.getElementById("readerShareBtn").onclick = () => openShareCardById(rec.id);
+      document.getElementById("readerCiteBtn").onclick = () => copyText(`${rec.poet || "تراث شفهي"}. (${new Date().getFullYear()}). "${rec.title}". ALBIDAN AI Lab — Hassaniya Digital Corpus. ${window.location.origin}/poem/${encodeURIComponent(rec.id)}`);
       document.getElementById("readerOpenLabBtn").onclick = () => { closeModal("readerModal"); openPoemInLabById(rec.id); };
-      document.getElementById("readerCopyBtn").onclick = () => copyText(`${rec.title}\n${rec.poem_text}\n— ${rec.poet}`);
-      document.getElementById("readerCiteBtn").onclick = () => copyText(`${rec.poet || "تراث شفهي"}. (${new Date().getFullYear()}). "${rec.title}". ALBIDAN AI Lab — Hassaniya Digital Corpus. ${window.location.origin}`);
-      document.getElementById("readerWordBtn").href = `/api/export/poem/${encodeURIComponent(rec.id)}.docx`;
+      document.getElementById("readerWordBtn").onclick = () => exportSinglePoemDocx(rec.id);
       document.getElementById("readerPdfBtn").onclick = () => exportSinglePoemPDFById(rec.id);
-      document.getElementById("readerPngBtn").onclick = () => generatePoemCardPNGById(rec.id);
+      loadPoemComments(rec.id);
 
       const related = allPoems
         .filter(p => p.id !== rec.id && (
@@ -1676,6 +1766,287 @@
     function adjustReaderFont(delta) {
       readerFontRem = Math.min(2.3, Math.max(1.1, readerFontRem + delta));
       document.getElementById("readerPoemBody").style.fontSize = `${readerFontRem}rem`;
+    }
+
+    function openZenReaderComments(id) {
+      openZenReaderById(id);
+      setTimeout(() => {
+        document.getElementById("readerCommentsWrap")?.scrollIntoView({ behavior: "smooth", block: "start" });
+      }, 220);
+    }
+
+    async function loadPoemComments(poemId) {
+      const listEl = document.getElementById("readerCommentsList");
+      const countEl = document.getElementById("readerCommentsCount");
+      if (!listEl) return;
+      listEl.innerHTML = '<div style="font-size:0.82rem;color:var(--muted)">جاري تحميل التعليقات...</div>';
+      try {
+        const res = await safeFetchJson(`/api/poems/${encodeURIComponent(poemId)}/comments`);
+        const items = res.items || [];
+        if (countEl) countEl.textContent = items.length;
+        if (!items.length) {
+          listEl.innerHTML = '<div style="font-size:0.83rem;color:var(--muted);padding:0.4rem 0">لا توجد تعليقات بعد؛ كن أول من يشارك قراءته أو ملاحظته حول هذه القصيدة.</div>';
+          return;
+        }
+        listEl.innerHTML = items.map(c => `
+          <div class="comment-item">
+            <div class="comment-head">
+              <strong style="font-size:0.86rem;color:var(--gold-light)">${escapeHtml(c.name)}</strong>
+              <div style="display:flex;align-items:center;gap:6px">
+                <span style="font-size:0.73rem;color:var(--muted)">${escapeHtml(c.created_at || "")}</span>
+                ${adminPin ? `<button class="btn btn-danger btn-sm" style="padding:2px 7px;font-size:0.72rem" onclick="deletePoemComment('${escapeHtml(c.id)}')">حذف</button>` : ""}
+              </div>
+            </div>
+            <div style="font-size:0.86rem;white-space:pre-line">${escapeHtml(c.text)}</div>
+          </div>`).join("");
+      } catch (e) {
+        listEl.innerHTML = '<div style="font-size:0.82rem;color:var(--muted)">تعذر تحميل التعليقات حالياً.</div>';
+      }
+    }
+
+    async function submitPoemComment(e) {
+      e.preventDefault();
+      if (!activeReaderPoemId) return;
+      const name = (document.getElementById("commentAuthorInput").value || "").trim();
+      const text = (document.getElementById("commentTextInput").value || "").trim();
+      if (!name || !text) return showToast("يرجى كتابة اسمك ونص التعليق.");
+      const btn = document.getElementById("commentSubmitBtn");
+      btn.disabled = true; btn.textContent = "جاري النشر...";
+      try {
+        const res = await safeFetchJson(`/api/poems/${encodeURIComponent(activeReaderPoemId)}/comments`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ name, text })
+        });
+        document.getElementById("commentTextInput").value = "";
+        showToast(res.message || "تم نشر تعليقك بنجاح!");
+        await loadPoemComments(activeReaderPoemId);
+      } catch (err) {
+        showToast(err.message);
+      } finally {
+        btn.disabled = false; btn.innerHTML = '<i data-lucide="send"></i> نشر التعليق'; refreshIcons();
+      }
+    }
+
+    async function deletePoemComment(commentId) {
+      if (!adminPin || !confirm("حذف هذا التعليق نهائياً؟")) return;
+      try {
+        await safeFetchJson(`/api/comments/${encodeURIComponent(commentId)}`, {
+          method: "DELETE",
+          headers: { "x-admin-pin": adminPin }
+        });
+        showToast("تم حذف التعليق.");
+        if (activeReaderPoemId) await loadPoemComments(activeReaderPoemId);
+      } catch (e) { showToast(e.message); }
+    }
+
+    /* =========================================================================
+       مولّد ومشارك البطاقة الشعرية المصوّرة (واتساب / فيسبوك / إنستغرام)
+       ========================================================================= */
+    function buildShareCardCanvas(data, theme = "dark") {
+      const c = document.createElement("canvas");
+      c.width = 1080; c.height = 1080;
+      const ctx = c.getContext("2d");
+      const isDark = theme !== "light";
+
+      const grad = ctx.createLinearGradient(0, 0, 1080, 1080);
+      if (isDark) {
+        grad.addColorStop(0, "#17130E");
+        grad.addColorStop(0.55, "#110E0B");
+        grad.addColorStop(1, "#090806");
+      } else {
+        grad.addColorStop(0, "#FAF6EE");
+        grad.addColorStop(1, "#EFE8D8");
+      }
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, 1080, 1080);
+
+      // إطار مزدوج فاخر
+      ctx.strokeStyle = isDark ? "#D8B254" : "#1B365D";
+      ctx.lineWidth = 4;
+      ctx.strokeRect(38, 38, 1004, 1004);
+      ctx.strokeStyle = isDark ? "rgba(216,178,84,0.32)" : "rgba(154,107,19,0.35)";
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(54, 54, 972, 972);
+
+      ctx.direction = "rtl";
+      ctx.textAlign = "center";
+
+      // ترويسة المنصة
+      ctx.fillStyle = isDark ? "#D8B254" : "#9A6B13";
+      ctx.font = "700 25px 'IBM Plex Sans Arabic', sans-serif";
+      ctx.fillText("مختبر البيظان • ALBIDAN — المرجع الرقمي لشعر «لغن» الحساني", 540, 118);
+
+      // العنوان
+      ctx.fillStyle = isDark ? "#F5EFE6" : "#1B365D";
+      ctx.font = "700 42px 'Amiri', serif";
+      const safeTitle = (data.title || "قصيدة حسانية").slice(0, 48);
+      ctx.fillText(safeTitle, 540, 194);
+
+      // الجنس والبحر
+      ctx.fillStyle = isDark ? "#C86D3B" : "#9A6B13";
+      ctx.font = "600 23px 'IBM Plex Sans Arabic', sans-serif";
+      const subMeta = [data.poem_type, data.dominant_meter].filter(Boolean).join("  •  ");
+      if (subMeta) ctx.fillText(subMeta.slice(0, 62), 540, 244);
+
+      // خط فاصل ذهبي
+      ctx.fillStyle = isDark ? "#D8B254" : "#1B365D";
+      ctx.fillRect(390, 272, 300, 3);
+
+      // الأبيات (تيفلواتن)
+      const lines = (data.poem_text || "").split("\n").map(l => l.trim()).filter(Boolean).slice(0, 8);
+      const fontSize = lines.length > 6 ? 38 : lines.length > 4 ? 44 : 50;
+      const step = lines.length > 6 ? 68 : lines.length > 4 ? 78 : 90;
+      const startY = 560 - ((lines.length - 1) * step) / 2 + 12;
+      ctx.fillStyle = isDark ? "#FFFDF7" : "#1A2332";
+      ctx.font = `700 ${fontSize}px 'Amiri', serif`;
+      lines.forEach((line, i) => ctx.fillText(line.slice(0, 56), 540, startY + i * step));
+
+      // التذييل (الشاعر + الرابط)
+      ctx.fillStyle = isDark ? "rgba(216,178,84,0.28)" : "rgba(27,54,93,0.18)";
+      ctx.fillRect(240, 895, 600, 1.5);
+      ctx.fillStyle = isDark ? "#EBD07E" : "#1B365D";
+      ctx.font = "600 24px 'IBM Plex Sans Arabic', sans-serif";
+      ctx.fillText(`${data.poet || "تراث شفهي"}  |  ${data.region || "الصحراء المغربية"}`, 540, 942);
+      ctx.fillStyle = isDark ? "#A69C8E" : "#5A6577";
+      ctx.font = "500 19px 'IBM Plex Sans Arabic', sans-serif";
+      ctx.fillText(window.location.host || "albidan.org", 540, 984);
+
+      return c;
+    }
+
+    function renderSharePreview() {
+      if (!currentShareData) return;
+      const canvas = buildShareCardCanvas(currentShareData, shareCardTheme);
+      currentShareDataUrl = canvas.toDataURL("image/png");
+      document.getElementById("sharePreviewImg").src = currentShareDataUrl;
+      document.getElementById("shareThemeDarkBtn").classList.toggle("btn-primary", shareCardTheme === "dark");
+      document.getElementById("shareThemeDarkBtn").classList.toggle("btn-secondary", shareCardTheme !== "dark");
+      document.getElementById("shareThemeLightBtn").classList.toggle("btn-primary", shareCardTheme === "light");
+      document.getElementById("shareThemeLightBtn").classList.toggle("btn-secondary", shareCardTheme !== "light");
+    }
+
+    function setShareCardTheme(theme) {
+      shareCardTheme = theme;
+      renderSharePreview();
+    }
+
+    function openShareCardWithData(data) {
+      currentShareData = data;
+      renderSharePreview();
+      document.getElementById("shareCardModal").classList.add("open");
+      refreshIcons();
+    }
+
+    function openShareCardById(id) {
+      const rec = findPoemById(id);
+      if (!rec) return;
+      openShareCardWithData({
+        id: rec.id,
+        title: rec.title,
+        poet: rec.poet,
+        region: rec.region,
+        poem_type: rec.poem_type,
+        dominant_meter: rec.dominant_meter,
+        poem_text: rec.poem_text,
+        url: `${window.location.origin}/poem/${encodeURIComponent(rec.id)}`
+      });
+    }
+
+    function openShareCardFromLab() {
+      const txt = (document.getElementById("poemInput").value || "").trim();
+      if (!txt) return showToast("أدخل قصيدة وحلّلها أولاً.");
+      const a = lastPayload?.analysis || {};
+      openShareCardWithData({
+        id: "lab",
+        title: document.getElementById("saveTitle").value.trim() || "قصيدة حسانية",
+        poet: document.getElementById("savePoet").value.trim() || "من مختبر البيظان",
+        region: document.getElementById("saveRegion").value.trim() || "الصحراء المغربية",
+        poem_type: a.poem_type || "",
+        dominant_meter: a.dominant_meter || "",
+        poem_text: txt,
+        url: window.location.origin
+      });
+    }
+
+    async function getShareCardFile() {
+      const res = await fetch(currentShareDataUrl);
+      const blob = await res.blob();
+      return new File([blob], `albidan_${currentShareData?.id || "poem"}.png`, { type: "image/png" });
+    }
+
+    function downloadCurrentShareCard() {
+      if (!currentShareDataUrl) return;
+      const a = document.createElement("a");
+      a.download = `albidan_${currentShareData?.id || "poem"}.png`;
+      a.href = currentShareDataUrl;
+      a.click();
+      showToast("تم حفظ البطاقة الشعرية المصوّرة!");
+    }
+
+    async function shareCardNative() {
+      if (!currentShareData || !currentShareDataUrl) return;
+      try {
+        const file = await getShareCardFile();
+        if (navigator.canShare && navigator.canShare({ files: [file] })) {
+          await navigator.share({
+            files: [file],
+            title: currentShareData.title || "مختبر البيظان",
+            text: `${currentShareData.title || "قصيدة حسانية"} — ${currentShareData.poet || ""}\n${currentShareData.url || window.location.origin}`
+          });
+          return;
+        }
+      } catch (e) {
+        if (e && e.name === "AbortError") return;
+      }
+      downloadCurrentShareCard();
+      showToast("تم حفظ الصورة على جهازك؛ يمكنك رفعها الآن على إنستغرام أو واتساب أو فيسبوك.");
+    }
+
+    async function shareCardToWhatsApp() {
+      if (!currentShareData) return;
+      try {
+        const file = await getShareCardFile();
+        if (navigator.canShare && navigator.canShare({ files: [file] })) {
+          await navigator.share({
+            files: [file],
+            title: currentShareData.title || "مختبر البيظان",
+            text: `${currentShareData.title} — ${currentShareData.poet || ""}`
+          });
+          return;
+        }
+      } catch (e) { if (e && e.name === "AbortError") return; }
+      downloadCurrentShareCard();
+      const excerpt = (currentShareData.poem_text || "").split("\n").filter(Boolean).slice(0, 4).join("\n");
+      const msg = `*${currentShareData.title || "قصيدة حسانية"}*\n${excerpt}\n— ${currentShareData.poet || ""}\n${currentShareData.url || window.location.origin}`;
+      window.open(`https://wa.me/?text=${encodeURIComponent(msg)}`, "_blank", "noopener,noreferrer");
+    }
+
+    async function shareCardToFacebook() {
+      if (!currentShareData) return;
+      try {
+        const file = await getShareCardFile();
+        if (navigator.canShare && navigator.canShare({ files: [file] })) {
+          await navigator.share({ files: [file], title: currentShareData.title || "مختبر البيظان" });
+          return;
+        }
+      } catch (e) { if (e && e.name === "AbortError") return; }
+      downloadCurrentShareCard();
+      const shareUrl = currentShareData.url || window.location.origin;
+      window.open(`https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(shareUrl)}`, "_blank", "noopener,noreferrer");
+    }
+
+    async function shareCardToInstagram() {
+      if (!currentShareData) return;
+      try {
+        const file = await getShareCardFile();
+        if (navigator.canShare && navigator.canShare({ files: [file] })) {
+          await navigator.share({ files: [file], title: currentShareData.title || "مختبر البيظان" });
+          return;
+        }
+      } catch (e) { if (e && e.name === "AbortError") return; }
+      downloadCurrentShareCard();
+      showToast("تم حفظ الصورة بمقاس إنستغرام (1080×1080)؛ افتح تطبيق إنستغرام لنشرها في المنشورات أو القصة.");
     }
 
     function fillSample(k) { document.getElementById("poemInput").value = SAMPLES[k]; updateLiveCounter(); }
@@ -1752,7 +2123,7 @@
       const row = document.getElementById("serverProvidersRow");
       if (!row) return;
       try {
-        const d = await safeFetchJson("/api/ai/providers");
+        const d = await safeFetchJson("/api/ai/providers", { headers: { "x-admin-pin": adminPin } });
         const sp = d.server_providers || {};
         row.innerHTML = [
           `<span class="provider-pill ${sp.groq ? "on" : ""}">Groq: ${sp.groq ? "متاح مجاناً" : "غير مضبوط"}</span>`,
@@ -1799,7 +2170,7 @@
       if (!gq && !gm && !or) return showToast("أدخل مفتاحاً واحداً على الأقل للاختبار.");
       const btn = document.getElementById("byokTestBtn"), box = document.getElementById("byokTestResult");
       btn.disabled = true; btn.textContent = "جاري الاختبار...";
-      const headers = {};
+      const headers = { "x-admin-pin": adminPin };
       if (gq) headers["x-user-groq-key"] = gq;
       if (gm) headers["x-user-gemini-key"] = gm;
       if (or) headers["x-user-openrouter-key"] = or;
@@ -2042,7 +2413,7 @@
         if (mode === "fast") {
           setProgress("batch", 45, `جاري حفظ ${selected.length} قصيدة دفعة واحدة...`, true);
           const data = await safeFetchJson("/api/poems/batch", {
-            method: "POST", headers: { "Content-Type": "application/json" },
+            method: "POST", headers: { "Content-Type": "application/json", "x-admin-pin": adminPin },
             body: JSON.stringify({ items: selected.map(s => ({ title: s.title, poet: s.poet, region: s.region, poem_text: s.poem_text, source_engine: "Local (Batch Word)" })) })
           });
           setProgress("batch", 100, `تم حفظ ${data.saved_count} قصيدة بنجاح!`, false); showToast(data.message);
@@ -2053,11 +2424,11 @@
             setProgress("batch", Math.round((i / selected.length) * 100), `جاري تحليل وحفظ (${i + 1} / ${selected.length}): ${p.title}...`, true);
             try {
               const aData = await safeFetchJson("/api/analyze", { method: "POST", headers: { "Content-Type": "application/json", ...getByokHeaders() }, body: JSON.stringify({ poem_text: p.poem_text, model_name: model, use_ai: true, preferred_provider: getByokConfig().provider }) });
-              await safeFetchJson("/api/poems", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ title: p.title, poet: p.poet, region: p.region, poem_text: p.poem_text, analysis: aData.analysis, source_engine: aData.source_engine }) });
+              await safeFetchJson("/api/poems", { method: "POST", headers: { "Content-Type": "application/json", "x-admin-pin": adminPin }, body: JSON.stringify({ title: p.title, poet: p.poet, region: p.region, poem_text: p.poem_text, analysis: aData.analysis, source_engine: aData.source_engine }) });
               saved++;
             } catch (err) {
               try {
-                await safeFetchJson("/api/poems/batch", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ items: [{ title: p.title, poet: p.poet, region: p.region, poem_text: p.poem_text, source_engine: "Local (Fallback)" }] }) });
+                await safeFetchJson("/api/poems/batch", { method: "POST", headers: { "Content-Type": "application/json", "x-admin-pin": adminPin }, body: JSON.stringify({ items: [{ title: p.title, poet: p.poet, region: p.region, poem_text: p.poem_text, source_engine: "Local (Fallback)" }] }) });
                 saved++;
               } catch (_) {}
             }
@@ -2119,7 +2490,7 @@
       if (!lastPayload) return showToast("حلّل قصيدة أولاً قبل الحفظ.");
       try {
         const data = await safeFetchJson("/api/poems", {
-          method: "POST", headers: { "Content-Type": "application/json" },
+          method: "POST", headers: { "Content-Type": "application/json", "x-admin-pin": adminPin },
           body: JSON.stringify({ title: document.getElementById("saveTitle").value || "قصيدة بدون عنوان", poet: document.getElementById("savePoet").value || "تراث شفهي / غير معروف", region: document.getElementById("saveRegion").value || "الصحراء المغربية", poem_text: lastPayload.poem_text, analysis: lastPayload.analysis, source_engine: lastPayload.source_engine })
         });
         showToast(`تم التوثيق بنجاح (المعرّف: ${data.id}) وتحديث المعجم!`);
@@ -2128,12 +2499,25 @@
       } catch (e) { showToast(e.message); }
     }
 
-    /* التصدير والطباعة */
+    /* التصدير والطباعة (محمية للمسؤول فقط) */
+    async function downloadAdminFile(url, fallbackName) {
+      if (!adminPin) return showToast("هذا الخيار مخصص للمسؤول فقط.");
+      try {
+        const res = await fetch(url, { headers: { "x-admin-pin": adminPin } });
+        if (!res.ok) throw new Error(friendlyHttpError(res.status, await res.text()));
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(await res.blob());
+        a.download = fallbackName;
+        a.click();
+        showToast("تم تنزيل الملف بنجاح!");
+      } catch (e) { showToast(e.message); }
+    }
     async function exportCurrentAnalysisDocx() {
+      if (!adminPin) return showToast("هذا الخيار مخصص للمسؤول فقط.");
       if (!lastPayload) return showToast("حلّل قصيدة أولاً.");
       try {
         const res = await fetch("/api/export/analysis.docx", {
-          method: "POST", headers: { "Content-Type": "application/json" },
+          method: "POST", headers: { "Content-Type": "application/json", "x-admin-pin": adminPin },
           body: JSON.stringify({ title: document.getElementById("saveTitle").value || "تقرير تحليل عروضي حساني", poet: document.getElementById("savePoet").value || "تراث شفهي / غير معروف", region: document.getElementById("saveRegion").value || "الصحراء المغربية", poem_text: lastPayload.poem_text, analysis: lastPayload.analysis })
         });
         if (!res.ok) throw new Error("تعذر إنشاء ملف Word.");
@@ -2141,8 +2525,10 @@
         showToast("تم تنزيل ملف Word بنجاح!");
       } catch (e) { showToast(e.message); }
     }
-    const exportGlossaryDocx = () => { window.location.href = `/api/export/glossary.docx?q=${encodeURIComponent(document.getElementById("glossarySearch").value || "")}`; };
-    const exportArchiveDocx = () => { window.location.href = `/api/export/poems.docx?q=${encodeURIComponent(document.getElementById("archiveSearch").value || "")}&poem_type=${encodeURIComponent(document.getElementById("archiveFilter").value || "الكل")}`; };
+    const exportGlossaryDocx = () => downloadAdminFile(`/api/export/glossary.docx?q=${encodeURIComponent(document.getElementById("glossarySearch").value || "")}`, "albidan_hassaniya_glossary.docx");
+    const exportArchiveDocx = () => downloadAdminFile(`/api/export/poems.docx?q=${encodeURIComponent(document.getElementById("archiveSearch").value || "")}&poem_type=${encodeURIComponent(document.getElementById("archiveFilter").value || "الكل")}`, "albidan_hassaniya_anthology.docx");
+    const exportSinglePoemDocx = id => downloadAdminFile(`/api/export/poem/${encodeURIComponent(id)}.docx`, `albidan_poem_${id}.docx`);
+    const exportArchiveJsonl = () => downloadAdminFile("/api/export/jsonl", "albidan_hassaniya_corpus.jsonl");
 
     function printAcademicPDF(docTitle, bodyHtml) {
       const iframe = document.createElement("iframe"); iframe.style.cssText = "position:fixed;right:0;bottom:0;width:0;height:0;border:0;"; document.body.appendChild(iframe);
@@ -2190,23 +2576,36 @@
       showToast("تم تحميل بطاقة القصيدة المصوّرة!");
     }
 
-    /* إدارة المشرف */
+    /* إدارة المسؤول (مخفية تماماً عن الزوار وتُفتح بالبوابة السرية فقط) */
+    function openSecretAdminLogin() {
+      if (adminPin) return showToast("أنت مسجّل الدخول بالفعل بوضع المسؤول.");
+      document.getElementById("adminPinInput").value = "";
+      document.getElementById("adminModal").classList.add("open");
+      document.getElementById("adminPinInput").focus();
+    }
+    function handleSecretAdminTap() {
+      if (adminPin) return;
+      secretTapCount++;
+      clearTimeout(secretTapTimer);
+      secretTapTimer = setTimeout(() => { secretTapCount = 0; }, 2800);
+      if (secretTapCount >= 5) {
+        secretTapCount = 0;
+        openSecretAdminLogin();
+      }
+    }
     function updateAdminUI() {
-      const btn = document.getElementById("adminBtn"), inboxBtn = document.getElementById("inboxBtn"), toolsBtn = document.getElementById("adminToolsBtn");
+      const isAdm = Boolean(adminPin);
+      document.body.classList.toggle("is-admin", isAdm);
       const bulkBar = document.getElementById("archiveAdminBar");
-      document.getElementById("glossAdminCol").style.display = adminPin ? "table-cell" : "none";
-      if (adminPin) {
-        btn.classList.add("admin-on"); btn.innerHTML = '<i data-lucide="unlock"></i> <span class="hide-xs">خروج</span>';
-        inboxBtn.style.display = "inline-flex"; toolsBtn.style.display = "inline-flex";
+      document.getElementById("glossAdminCol").style.display = isAdm ? "table-cell" : "none";
+      if (isAdm) {
         if (bulkBar) bulkBar.classList.add("show");
       } else {
-        btn.classList.remove("admin-on"); btn.innerHTML = '<i data-lucide="lock"></i> <span class="hide-xs">المشرف</span>';
-        inboxBtn.style.display = "none"; toolsBtn.style.display = "none";
         selectedPoemIds.clear();
         if (bulkBar) bulkBar.classList.remove("show");
       }
       updateSelectionCounters();
-      renderArchiveCards(); renderGlossaryTable(); refreshIcons();
+      renderDiscoverSection(); renderArchiveCards(); renderGlossaryTable(); refreshIcons();
     }
 
     function getVisibleArchivePoems() {
@@ -2397,11 +2796,16 @@
     /* جلب وعرض البيانات */
     async function loadStats() {
       try {
-        const s = await safeFetchJson("/api/stats");
+        const s = await safeFetchJson("/api/stats", adminPin ? { headers: { "x-admin-pin": adminPin } } : {});
         document.getElementById("statPoems").textContent = s.poems_count; document.getElementById("statLines").textContent = s.lines_count;
-        document.getElementById("statTerms").textContent = s.terms_count; document.getElementById("msgCountBadge").textContent = s.messages_count ?? 0;
-        document.getElementById("serverBadge").innerHTML = `<span class="status-dot"></span> ${s.db_mode === "mongodb" ? "MongoDB" : "SQLite"}`;
-      } catch (e) { document.getElementById("serverBadge").textContent = "غير متصل"; }
+        document.getElementById("statTerms").textContent = s.terms_count;
+        if (adminPin) {
+          document.getElementById("msgCountBadge").textContent = s.messages_count ?? 0;
+          document.getElementById("serverBadge").innerHTML = `<span class="status-dot"></span> ${s.db_mode === "mongodb" ? "MongoDB" : "SQLite"}`;
+        }
+      } catch (e) {
+        if (adminPin) document.getElementById("serverBadge").textContent = "غير متصل";
+      }
     }
     async function loadAllPoems() {
       try {
@@ -2445,11 +2849,15 @@
           <div class="archive-poem" onclick="openZenReaderById('${pid}')" title="انقر لوضع القراءة الكاملة">${escapeHtml(p.poem_text)}</div>
           <div class="card-actions">
             <button class="btn btn-primary btn-sm" onclick="openZenReaderById('${pid}')"><i data-lucide="book-open"></i> قراءة</button>
-            <button class="btn btn-secondary btn-sm" onclick="openPoemInLabById('${pid}')">المختبر</button>
-            <a class="btn btn-secondary btn-sm" href="/api/export/poem/${encodeURIComponent(p.id)}.docx">Word</a>
-            <button class="btn btn-secondary btn-sm" onclick="exportSinglePoemPDFById('${pid}')">PDF</button>
-            <button class="btn btn-secondary btn-sm" onclick="generatePoemCardPNGById('${pid}')">صورة</button>
-            ${adminPin ? `<button class="btn btn-secondary btn-sm" onclick="openEditPoemById('${pid}')"><i data-lucide="pencil"></i></button><button class="btn btn-danger btn-sm" onclick="deleteArchivePoemById('${pid}')"><i data-lucide="trash-2"></i></button>` : ""}
+            <button class="btn btn-secondary btn-sm" onclick="openShareCardById('${pid}')"><i data-lucide="share-2"></i> مشاركة كصورة</button>
+            <button class="btn btn-secondary btn-sm" onclick="openZenReaderComments('${pid}')"><i data-lucide="message-square"></i> تعليق</button>
+            ${adminPin ? `
+              <button class="btn btn-secondary btn-sm" onclick="openPoemInLabById('${pid}')">المختبر</button>
+              <button class="btn btn-secondary btn-sm" onclick="exportSinglePoemDocx('${pid}')">Word</button>
+              <button class="btn btn-secondary btn-sm" onclick="exportSinglePoemPDFById('${pid}')">PDF</button>
+              <button class="btn btn-secondary btn-sm" onclick="openEditPoemById('${pid}')"><i data-lucide="pencil"></i></button>
+              <button class="btn btn-danger btn-sm" onclick="deleteArchivePoemById('${pid}')"><i data-lucide="trash-2"></i></button>
+            ` : ""}
           </div>
         </div>`;
       }).join("");
@@ -2515,12 +2923,17 @@
 
     document.addEventListener("keydown", e => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); openSearchModal(); }
-      else if (e.key === "Escape") ["searchModal", "adminModal", "editModal", "inboxModal", "batchModal", "readerModal", "adminToolsModal", "dangerWipeModal", "byokModal"].forEach(closeModal);
+      else if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === "a") { e.preventDefault(); openSecretAdminLogin(); }
+      else if (e.key === "Escape") ["searchModal", "adminModal", "editModal", "inboxModal", "batchModal", "readerModal", "adminToolsModal", "dangerWipeModal", "byokModal", "shareCardModal"].forEach(closeModal);
     });
 
     window.addEventListener("DOMContentLoaded", () => {
       if (localStorage.getItem("albidan_theme") === "light") toggleTheme();
       resetCaptcha(); updateByokUI(); updateAdminUI(); loadStats(); loadArchive(); loadGlossary(); loadRagHealth();
+      const params = new URLSearchParams(window.location.search);
+      if ((params.get("admin") === "1" || window.location.hash === "#admin") && !adminPin) {
+        setTimeout(openSecretAdminLogin, 300);
+      }
       refreshIcons();
     });
   </script>
