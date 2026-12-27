@@ -15,7 +15,7 @@ from collections import defaultdict, Counter
 from pathlib import Path
 from datetime import datetime
 from urllib.parse import quote
-from typing import List, Dict, Optional, Tuple
+from typing import List, Dict, Optional, Tuple, Any
 
 from dotenv import load_dotenv
 from fastapi import FastAPI, Request, UploadFile, File, Form, HTTPException, Header, Query
@@ -48,10 +48,8 @@ STATIC_DIR.mkdir(exist_ok=True)
 
 MONGODB_URI = os.getenv("MONGODB_URI", "").strip()
 MONGODB_DB_NAME = os.getenv("MONGODB_DB_NAME", "albidan_corpus").strip()
-RAG_COLLECTION_NAME = os.getenv("RAG_COLLECTION_NAME", "hassaniya_rag_chunks").strip()
 
-# مفاتيح الذكاء الاصطناعي المجانية (بعيداً عن الحساب المدفوع)
-# الأولوية دائماً للمفتاح المجاني غير المفوتر GEMINI_FREE_API_KEY
+# مفاتيح الذكاء الاصطناعي المجانية (الأولوية دائماً للمفتاح المجاني GEMINI_FREE_API_KEY)
 GEMINI_FREE_API_KEY = os.getenv("GEMINI_FREE_API_KEY", "").strip()
 DISABLE_LEGACY_GEMINI_KEY = os.getenv("DISABLE_LEGACY_GEMINI_KEY", "false").strip().lower() == "true"
 LEGACY_GEMINI_KEY = "" if DISABLE_LEGACY_GEMINI_KEY else os.getenv("GEMINI_API_KEY", "").strip()
@@ -59,7 +57,10 @@ GEMINI_API_KEY = GEMINI_FREE_API_KEY or LEGACY_GEMINI_KEY
 
 GROQ_API_KEY = os.getenv("GROQ_API_KEY", "").strip()
 GROQ_MODEL = os.getenv("GROQ_MODEL", "llama-3.3-70b-versatile").strip() or "llama-3.3-70b-versatile"
-GROQ_VISION_MODEL = os.getenv("GROQ_VISION_MODEL", "meta-llama/llama-4-scout-17b-16e-instruct").strip() or "meta-llama/llama-4-scout-17b-16e-instruct"
+GROQ_VISION_MODEL = (
+    os.getenv("GROQ_VISION_MODEL", "meta-llama/llama-4-scout-17b-16e-instruct").strip()
+    or "meta-llama/llama-4-scout-17b-16e-instruct"
+)
 GROQ_WHISPER_MODEL = os.getenv("GROQ_WHISPER_MODEL", "whisper-large-v3").strip() or "whisper-large-v3"
 
 OPENROUTER_API_KEY = os.getenv("OPENROUTER_API_KEY", "").strip()
@@ -77,18 +78,18 @@ AI_PROVIDER_ORDER = [
 ] or ["groq", "gemini", "openrouter"]
 
 PUBLIC_DAILY_AI_LIMIT = int(os.getenv("PUBLIC_DAILY_AI_LIMIT", "6") or "6")
-DEFAULT_GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash-lite").strip() or "gemini-2.5-flash-lite"
-ADMIN_PIN = os.getenv("ADMIN_PIN", "").strip()
-PROTECT_PUBLIC_WRITES = True  # وضع الحماية العالمية: التعديل والإضافة والتحميل للمسؤول فقط
-
 ALLOWED_MODELS = {
-    "gemini-2.5-flash-lite",
     "gemini-2.5-flash",
-    "gemini-3.5-flash-lite",
-    "gemini-3.8-flash",
-    "gemini-3.1-pro-preview",
+    "gemini-2.5-flash-lite",
+    "gemini-2.0-flash",
 }
-FALLBACK_MODELS = ["gemini-2.5-flash-lite", "gemini-2.5-flash", "gemini-3.5-flash-lite", "gemini-3.8-flash"]
+FALLBACK_MODELS = ["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash"]
+
+_env_gemini_model = os.getenv("GEMINI_MODEL", "gemini-2.5-flash").strip()
+DEFAULT_GEMINI_MODEL = _env_gemini_model if _env_gemini_model in ALLOWED_MODELS else "gemini-2.5-flash"
+
+ADMIN_PIN = os.getenv("ADMIN_PIN", "").strip()
+PROTECT_PUBLIC_WRITES = True  # التعديل والإضافة والتصدير للمسؤول فقط
 
 AUDIO_MIME_MAP = {
     ".mp3": "audio/mp3", ".wav": "audio/wav", ".m4a": "audio/mp4", ".mp4": "audio/mp4",
@@ -100,6 +101,8 @@ FILES_API_THRESHOLD = 2 * 1024 * 1024
 
 DEFAULT_POET_LABEL = "تراث شفهي / غير معروف"
 DEFAULT_REGION_LABEL = "الصحراء المغربية"
+ALBIDAN_DOI = "10.5281/zenodo.25695458"
+ALBIDAN_ORCID = "0009-0006-4597-4302"
 
 
 # =============================================================================
@@ -111,7 +114,14 @@ POET_EMBED_PATTERNS = [
     re.compile(r"\s*\((?:الشاعر\s*/\s*الراوي|الشاعر|الراوي)\s*[:：]?\s*([^)]+)\)\s*$"),
     re.compile(r"\s+للشاعر\s+(.+)$"),
 ]
-REDUNDANT_POET_PREFIX_RE = re.compile(r"^(?:الشاعر\s*/\s*الراوي|الشاعر|الراوي)\s*[:：]?\s*")
+REDUNDANT_POET_PREFIX_RE = re.compile(r"^(?:الشاعر\s*/\s*الراوي|الشاعر|الراوي|للشاعر|قائلها|من كلمات|كلمات)\s*[:：\-]?\s*")
+
+
+def is_ai_engine(source_engine: Optional[str]) -> bool:
+    s = str(source_engine or "").strip().lower()
+    if not s or "local" in s or "محلي" in s or "المحلي" in s:
+        return False
+    return any(tok in s for tok in ("ai", "groq", "gemini", "openrouter", "byok", "llama", "qwen", "gemma"))
 
 
 def normalize_hassaniya(text: str, unify_gaf_to_kaf: bool = False) -> str:
@@ -142,7 +152,6 @@ def clean_poet_name(poet: str) -> str:
     p = (poet or "").strip()
     if not p:
         return DEFAULT_POET_LABEL
-    # إزالة التكرار مثل "الشاعر/الراوي: الشاعر حمداتي..." -> "حمداتي..."
     for _ in range(3):
         cleaned = REDUNDANT_POET_PREFIX_RE.sub("", p).strip()
         if cleaned == p:
@@ -262,40 +271,40 @@ def require_admin(x_admin_pin: Optional[str], request: Optional[Request] = None)
 # 3. نماذج البيانات (Pydantic Models)
 # =============================================================================
 class AILineAnalysis(BaseModel):
-    original_line: str = Field(description="التافلويت (الشطر) الأصلية كما أدخلها الباحث")
-    phonetic_diacritized: str = Field(description="التافلويت مضبوطة بالشكل الصوتي الحساني مع ضمّ الساكن لما قبله")
-    mutaharrikat_count: int = Field(description="العدد الدقيق للمتحركات في التافلويت مع إهمال السواكن وفق عروض «لغن»")
-    estimated_meter: str = Field(description="اسم البَتْ (البحر الحساني من لَبْتُوتَة)")
-    rhyme_ending: str = Field(description="الروي أو القافية الصوتية للتافلويت")
+    original_line: str = Field(default="", description="التافلويت (الشطر) الأصلية كما أدخلها الباحث")
+    phonetic_diacritized: str = Field(default="", description="التافلويت مضبوطة بالشكل الصوتي الحساني مع ضمّ الساكن لما قبله")
+    mutaharrikat_count: int = Field(default=7, description="العدد الدقيق للمتحركات في التافلويت مع إهمال السواكن وفق عروض «لغن»")
+    estimated_meter: str = Field(default="قيد التدقيق العروضي", description="اسم البَتْ (البحر الحساني من لَبْتُوتَة)")
+    rhyme_ending: str = Field(default="—", description="الروي أو القافية الصوتية للتافلويت")
 
 
 class GlossaryTerm(BaseModel):
-    term: str = Field(description="المفردة الحسانية")
-    arabic_meaning: str = Field(description="معناها بالعربية الفصحى وجذرها إن وُجد")
-    english_meaning: str = Field(description="معناها المختصر بالإنجليزية")
+    term: str = Field(default="", description="المفردة الحسانية")
+    arabic_meaning: str = Field(default="", description="معناها بالعربية الفصحى وجذرها إن وُجد")
+    english_meaning: str = Field(default="", description="معناها المختصر بالإنجليزية")
 
 
 class AIPoemAnalysis(BaseModel):
-    poem_type: str = Field(description="وحدة/جنس «لغن»: طلعة (3 تيفلواتن برويّ واحد)، گاف/كاف (4 أو 6 أو 8 تيفلواتن)، تبراع (تافلويتين)، طلعة وگاف، أو نص موزون")
-    dominant_meter: str = Field(description="البَتْ (البحر الحساني من لَبْتُوتَة) السائد في القصيدة مثل: التيدوم، البت الكبير، بوعمران، المزارگ، المصارع، إملخ، اسغير، الواكدي، أحويويص، الدگسري، المشكل، إمريميدة، لبتيت التام، لبتيت الناقص، السروزي، الرسم، لبير، بغزز، بت اثنين، بت اثلاثة، حثو اجراد")
-    dominant_rhyme: str = Field(description="بنية القافية والروي العام في القطعة")
+    poem_type: str = Field(default="نص موزون (لغن)", description="وحدة/جنس «لغن»: طلعة، گاف/كاف، تبراع، طلعة وگاف، أو نص موزون")
+    dominant_meter: str = Field(default="قيد التدقيق العروضي", description="البَتْ (البحر الحساني من لَبْتُوتَة) السائد في القصيدة")
+    dominant_rhyme: str = Field(default="—", description="بنية القافية والروي العام في القطعة")
     zahr_mode: str = Field(default="", description="الظّهر (المقام أو النغم الموسيقي المرافق لأداء البحر في «لغن» إن أمكن تحديده)")
-    cultural_context: str = Field(description="تحليل موجز للغرض الشعري والسياق الثقافي الحساني")
-    linguistic_notes: str = Field(description="ملاحظات لغوية وعروضية منهجية حول التقطيع الإيقاعي وضم السواكن")
-    lines: List[AILineAnalysis]
-    glossary: List[GlossaryTerm] = Field(description="المفردات الحسانية التراثية الواردة في النص وشرحها")
-    english_translation: str = Field(description="ترجمة أدبية دقيقة للإنجليزية")
-    french_translation: str = Field(description="ترجمة أدبية دقيقة للفرنسية")
+    cultural_context: str = Field(default="", description="تحليل موجز للغرض الشعري والسياق الثقافي الحساني")
+    linguistic_notes: str = Field(default="", description="ملاحظات لغوية وعروضية منهجية حول التقطيع الإيقاعي وضم السواكن")
+    lines: List[AILineAnalysis] = Field(default_factory=list)
+    glossary: List[GlossaryTerm] = Field(default_factory=list, description="المفردات الحسانية التراثية الواردة في النص وشرحها")
+    english_translation: str = Field(default="", description="ترجمة أدبية دقيقة للإنجليزية")
+    french_translation: str = Field(default="", description="ترجمة أدبية دقيقة للفرنسية")
 
 
 class BatchPoemItem(BaseModel):
-    title: str = Field(description="عنوان القصيدة")
+    title: str = Field(default="", description="عنوان القصيدة")
     poet: str = Field(default="", description="اسم الشاعر أو الراوي إن ذُكر، وإلا فارغ")
-    poem_text: str = Field(description="نص الأبيات الحسانية مرتباً كل شطر في سطر")
+    poem_text: str = Field(default="", description="نص الأبيات الحسانية مرتباً كل شطر في سطر")
 
 
 class BatchSplitResult(BaseModel):
-    poems: List[BatchPoemItem]
+    poems: List[BatchPoemItem] = Field(default_factory=list)
 
 
 class AnalyzeRequest(BaseModel):
@@ -333,7 +342,7 @@ class BulkDeletePoemsRequest(BaseModel):
 
 class DeleteAllArchiveRequest(BaseModel):
     include_glossary: bool = False
-    include_rag: bool = True
+    include_rag: bool = False  # متروك اختيارياً لتوافق الواجهة فقط
 
 
 class UpdatePoemRequest(BaseModel):
@@ -366,20 +375,154 @@ class PoemCommentRequest(BaseModel):
 class EnrichGlossaryRequest(BaseModel):
     limit: int = Field(default=10, ge=1, le=25)
     model_name: str = DEFAULT_GEMINI_MODEL
+    preferred_provider: str = "auto"
 
 
 # =============================================================================
-# 4. أدوات استيراد وتصدير Word (.docx)
+# 4. أدوات استيراد وتصدير Word (.docx) — تدعم الفقرات والجداول معاً
 # =============================================================================
+def _iter_docx_lines(doc: Document) -> List[Tuple[str, bool]]:
+    """يستخرج النص من جميع فقرات وجداول ملف Word بالترتيب مع تمييز العناوين."""
+    entries: List[Tuple[str, bool]] = []
+
+    for p in doc.paragraphs:
+        txt = (p.text or "").replace("\r", "\n").strip()
+        style_name = (p.style.name if p.style else "") or ""
+        is_heading = style_name.lower().startswith("heading") or txt.startswith("#")
+        if not txt:
+            entries.append(("", False))
+            continue
+        for sub in txt.split("\n"):
+            sub_clean = sub.strip()
+            if sub_clean:
+                entries.append((sub_clean, is_heading))
+
+    # دعم القصائد المكتوبة داخل جداول Word (شطر أيمن / شطر أيسر)
+    if doc.tables:
+        if entries and entries[-1][0] != "":
+            entries.append(("", False))
+        for tbl in doc.tables:
+            for row in tbl.rows:
+                cell_texts = []
+                seen_ids = set()
+                for cell in row.cells:
+                    cid = id(cell._tc)
+                    if cid in seen_ids:
+                        continue
+                    seen_ids.add(cid)
+                    ct = re.sub(r"\s+", " ", (cell.text or "").strip())
+                    if ct:
+                        cell_texts.append(ct)
+                if cell_texts:
+                    for ct in cell_texts:
+                        entries.append((ct, False))
+            entries.append(("", False))
+
+    return entries
+
+
 def extract_docx_plain_text(raw: bytes) -> str:
     doc = Document(io.BytesIO(raw))
-    return "\n".join(p.text.strip() for p in doc.paragraphs).strip()
+    lines = [txt for txt, _ in _iter_docx_lines(doc)]
+    joined = "\n".join(lines)
+    joined = re.sub(r"\n{3,}", "\n\n", joined)
+    return joined.strip()
+
+
+def split_plain_text_into_poems(raw_text: str, default_poet: str, default_region: str) -> List[Dict]:
+    """تقسيم نصي ذكي ومنظم يستخرج كامل قصائد الديوان دون اقتطاع."""
+    text = (raw_text or "").replace("\r\n", "\n").replace("\r", "\n").strip()
+    if not text:
+        return []
+
+    def_poet = default_poet.strip() or DEFAULT_POET_LABEL
+    def_region = default_region.strip() or DEFAULT_REGION_LABEL
+
+    raw_blocks = [
+        b.strip()
+        for b in re.split(r"\n\s*(?:[*\-=ـ_~•#]{3,}|(?:\*\s*){3,})\s*\n|\n{2,}", text)
+        if b.strip()
+    ]
+
+    # إذا لم توجد أسطر فارغة فاصلة في ملف طويل، نقسم وفق رؤوس القصائد المألوفة
+    if len(raw_blocks) <= 1 and len(text.splitlines()) > 12:
+        all_lines = [l.strip() for l in text.splitlines() if l.strip()]
+        header_re = re.compile(r"^(?:(?:قصيدة|كاف|گاف|ݣاف|طلعة|تبراع|لغن|ديوان|رقم)\b|[\d٠-٩]+[\s]*[-–.)\]]|[*•▪◆])")
+        grouped: List[str] = []
+        cur: List[str] = []
+        for line in all_lines:
+            if len(cur) >= 2 and header_re.match(line) and len(line) <= 70:
+                grouped.append("\n".join(cur))
+                cur = [line]
+            else:
+                cur.append(line)
+        if cur:
+            grouped.append("\n".join(cur))
+        if len(grouped) > 1:
+            raw_blocks = grouped
+
+    poems: List[Dict] = []
+    pending_header = ""
+    poet_prefix_re = re.compile(r"^(?:الشاعر\s*/\s*الراوي|الشاعر|الراوي|للشاعر|قائلها|قال|من كلمات|كلمات|الأديب)\s*[:：\-]?\s*(.+)$")
+    header_like_re = re.compile(r"^(?:(?:قصيدة|كاف|گاف|ݣاف|طلعة|تبراع|عنوان|رقم)\b|[\d٠-٩]+[\s]*[-–.)\]])")
+
+    for block in raw_blocks:
+        lines = [l.strip() for l in block.splitlines() if l.strip()]
+        if not lines:
+            continue
+
+        if len(lines) == 1 and len(lines[0]) <= 68 and not pending_header:
+            pending_header = lines[0].lstrip("#").strip()
+            continue
+
+        title = pending_header
+        poet = def_poet
+        body_lines = list(lines)
+        pending_header = ""
+
+        if not title and len(body_lines) >= 3 and (
+            header_like_re.match(body_lines[0])
+            or body_lines[0].endswith((":", "："))
+            or any(p.search(body_lines[0]) for p in POET_EMBED_PATTERNS)
+        ):
+            title = re.sub(r"^[#\s]+|[:：\s]+$", "", body_lines.pop(0))
+
+        if len(body_lines) >= 2:
+            pm = poet_prefix_re.match(body_lines[0])
+            if pm and pm.group(1):
+                poet = clean_poet_name(pm.group(1))
+                body_lines.pop(0)
+
+        poem_body = "\n".join(body_lines).strip()
+        if not poem_body:
+            continue
+
+        fallback_title = title or (body_lines[0][:44] + ("…" if len(body_lines[0]) > 44 else "")) or f"قصيدة {len(poems) + 1}"
+        c_title, c_poet = clean_title_and_poet(fallback_title, poet)
+        poems.append({
+            "title": c_title,
+            "poet": c_poet,
+            "region": def_region,
+            "poem_text": poem_body,
+        })
+
+    if pending_header and not poems:
+        c_title, c_poet = clean_title_and_poet("قصيدة 1", def_poet)
+        poems.append({"title": c_title, "poet": c_poet, "region": def_region, "poem_text": pending_header})
+
+    return poems
 
 
 def split_docx_structurally(raw: bytes, default_poet: str, default_region: str) -> List[Dict]:
     doc = Document(io.BytesIO(raw))
+    entries = _iter_docx_lines(doc)
     poems: List[Dict] = []
     cur_title, cur_lines = "", []
+    has_headings = any(is_h for _, is_h in entries)
+
+    if not has_headings:
+        plain = extract_docx_plain_text(raw)
+        return split_plain_text_into_poems(plain, default_poet, default_region)
 
     def flush_block():
         nonlocal cur_title, cur_lines
@@ -390,10 +533,10 @@ def split_docx_structurally(raw: bytes, default_poet: str, default_region: str) 
         title, body_lines = cur_title.strip(), clean
         if not title and len(clean) >= 2 and (
             clean[0].startswith(("قصيدة", "عنوان", "كاف", "گاف", "طلعة", "تبراع", "#"))
-            or (len(clean[0]) <= 48 and clean[0].endswith(":"))
+            or (len(clean[0]) <= 48 and clean[0].endswith((":", "：")))
             or any(p.search(clean[0]) for p in POET_EMBED_PATTERNS)
         ):
-            title = re.sub(r"^[#\s]+|[:\s]+$", "", clean[0])
+            title = re.sub(r"^[#\s]+|[:：\s]+$", "", clean[0])
             body_lines = clean[1:]
         if body_lines:
             clean_title, clean_poet = clean_title_and_poet(
@@ -408,14 +551,12 @@ def split_docx_structurally(raw: bytes, default_poet: str, default_region: str) 
             })
         cur_title, cur_lines = "", []
 
-    for p in doc.paragraphs:
-        txt = p.text.strip()
-        style_name = (p.style.name if p.style else "") or ""
-        if not txt or re.match(r"^[-_*=•]{3,}$", txt):
+    for txt, is_heading in entries:
+        if not txt or re.match(r"^[-_*=ـ~•]{3,}$", txt):
             if cur_lines:
                 flush_block()
             continue
-        if style_name.lower().startswith("heading") or txt.startswith("#"):
+        if is_heading:
             if cur_lines:
                 flush_block()
             cur_title = txt.lstrip("#").strip()
@@ -525,7 +666,13 @@ def append_poem_section_to_doc(doc: Document, title: str, poet: str, region: str
             set_run_arabic(p.add_run(h), size_pt=10, bold=True, color_hex="FFFFFF")
         for row_item in lines_data:
             cells = tbl.add_row().cells
-            for i, v in enumerate([row_item.get("original_line", ""), row_item.get("phonetic_diacritized", ""), str(row_item.get("mutaharrikat_count", "")), row_item.get("estimated_meter", ""), row_item.get("rhyme_ending", "")]):
+            for i, v in enumerate([
+                row_item.get("original_line", ""),
+                row_item.get("phonetic_diacritized", ""),
+                str(row_item.get("mutaharrikat_count", "")),
+                row_item.get("estimated_meter", ""),
+                row_item.get("rhyme_ending", ""),
+            ]):
                 p = cells[i].paragraphs[0]
                 set_paragraph_rtl(p)
                 set_run_arabic(p.add_run(v), size_pt=10)
@@ -573,7 +720,7 @@ def doc_to_stream(doc: Document, filename: str) -> StreamingResponse:
 
 
 # =============================================================================
-# 5. المحرك العروضي المحلي المحسّن (يحل خطأ 1 أو 3 متحركات في النصوص جزئية التشكيل)
+# 5. المحرك العروضي المحلي
 # =============================================================================
 class LocalHassaniyaEngine:
     short_vowels = set("َُِ")
@@ -598,11 +745,9 @@ class LocalHassaniyaEngine:
         total_consonants = max(1, len(consonants))
 
         vowel_marks = sum(1 for ch in norm if ch in self.short_vowels or ch in self.tanween)
-        # لا نعتمد عدّ الحركات إلا إذا كان الشطر مشكولاً تشكيلاً كثيفاً (وليس حركة أو حركتين عارضتين)
         if vowel_marks >= 5 and (vowel_marks / total_consonants) >= 0.38:
             return vowel_marks
 
-        # تقدير صوتي حساني للنصوص غير المشكولة أو جزئية التشكيل (مع مراعاة الابتداء بالساكن)
         est = 0.0
         for raw_w in norm.split():
             w = ARABIC_DIACRITICS_RE.sub("", raw_w)
@@ -617,7 +762,6 @@ class LocalHassaniyaEngine:
             elif c_count == 2:
                 est += 1.35
             else:
-                # في الحسانية يسقط متحرك الابتداء غالباً وتُسكن نهايات الكلمات
                 est += max(1.5, c_count * 0.62)
 
         return max(4, min(14, int(round(est))))
@@ -681,7 +825,7 @@ class LocalHassaniyaEngine:
             "dominant_rhyme": dominant_rhyme,
             "zahr_mode": "يُحدَّد بالتحليل الأكاديمي (الظّهر)",
             "cultural_context": "قصيدة محفوظة بالتقطيع العروضي الأولي؛ افتحها في المختبر للتحليل الأكاديمي الكامل وتحديد البَتْ والظّهر والمفردات.",
-            "linguistic_notes": "تقدير محلي لعدّ المتحركات في كل «تافلويت» مع إهمال السواكن وفق قواعد «لغن»؛ يُنصح بالتدقيق عبر محرك Gemini.",
+            "linguistic_notes": "تقدير محلي لعدّ المتحركات في كل «تافلويت» مع إهمال السواكن وفق قواعد «لغن»؛ يُنصح بالتدقيق عبر الذكاء الاصطناعي.",
             "lines": details,
             "glossary": [],
             "english_translation": "",
@@ -690,7 +834,7 @@ class LocalHassaniyaEngine:
 
 
 # =============================================================================
-# 6. مدير قواعد البيانات والأرشيف (MongoDB Atlas + SQLite + Indexes + BulkWrite)
+# 6. مدير قواعد البيانات والأرشيف (MongoDB Atlas + SQLite)
 # =============================================================================
 class ArchiveManager:
     def __init__(self, mongo_uri: str, db_name: str, sqlite_path: str = "albidan_archive.db"):
@@ -769,7 +913,7 @@ class ArchiveManager:
         analysis = payload.analysis or {}
         dominant_meter = analysis.get("dominant_meter", "قيد التدقيق العروضي")
         poem_type = analysis.get("poem_type", "غير محدد")
-        verification_status = "تحليل أكاديمي آلي" if str(payload.source_engine).startswith("AI") else "قيد التدقيق العروضي"
+        verification_status = "تحليل أكاديمي آلي" if is_ai_engine(payload.source_engine) else "قيد التدقيق العروضي"
 
         return {
             "id": record_id,
@@ -881,7 +1025,7 @@ class ArchiveManager:
             return []
 
         if self.active_mode == "mongodb":
-            self.mongo_db["poems"].insert_many([dict(d, _id=d["id"]) for d in docs_to_insert])
+            self.mongo_db["poems"].insert_many([dict(d, _id=d["id"]) for d in docs_to_insert], ordered=False)
             self._upsert_glossary_items_mongo(glossary_updates)
         else:
             with sqlite3.connect(self.sqlite_path) as conn:
@@ -984,7 +1128,7 @@ class ArchiveManager:
                         "dominant_meter": dominant_meter,
                         "poem_type": poem_type,
                         "source_engine": source_engine,
-                        "verification_status": "تحليل أكاديمي آلي" if source_engine.startswith("AI") else "قيد التدقيق العروضي",
+                        "verification_status": "تحليل أكاديمي آلي" if is_ai_engine(source_engine) else "قيد التدقيق العروضي",
                         "search_text": search_text,
                     }
                 },
@@ -1029,7 +1173,7 @@ class ArchiveManager:
                 or old_meter_typo
                 or not old_meter.strip()
             )
-            is_local = not str(rec.get("source_engine", "")).startswith("AI")
+            is_local = not is_ai_engine(rec.get("source_engine", ""))
 
             new_analysis = rec.get("analysis") or {}
             new_meter = old_meter
@@ -1144,13 +1288,13 @@ class ArchiveManager:
             deleted = self.mongo_db["poems"].delete_one({"$or": [{"_id": record_id}, {"id": record_id}]}).deleted_count > 0
             if deleted:
                 try:
-                    self.mongo_db[RAG_COLLECTION_NAME].delete_many({"doc_id": f"poem::{record_id}"})
                     self.mongo_db["comments"].delete_many({"poem_id": record_id})
                 except Exception:
                     pass
         else:
             with sqlite3.connect(self.sqlite_path) as conn:
                 cur = conn.execute("DELETE FROM poems WHERE id = ?", (record_id,))
+                conn.execute("DELETE FROM comments WHERE poem_id = ?", (record_id,))
                 conn.commit()
                 deleted = cur.rowcount > 0
         if deleted:
@@ -1166,8 +1310,7 @@ class ArchiveManager:
                 {"$or": [{"_id": {"$in": clean_ids}}, {"id": {"$in": clean_ids}}]}
             )
             try:
-                rag_doc_ids = [f"poem::{rid}" for rid in clean_ids]
-                self.mongo_db[RAG_COLLECTION_NAME].delete_many({"doc_id": {"$in": rag_doc_ids}})
+                self.mongo_db["comments"].delete_many({"poem_id": {"$in": clean_ids}})
             except Exception:
                 pass
             count = int(res.deleted_count)
@@ -1175,13 +1318,14 @@ class ArchiveManager:
             with sqlite3.connect(self.sqlite_path) as conn:
                 placeholders = ",".join("?" for _ in clean_ids)
                 cur = conn.execute(f"DELETE FROM poems WHERE id IN ({placeholders})", clean_ids)
+                conn.execute(f"DELETE FROM comments WHERE poem_id IN ({placeholders})", clean_ids)
                 conn.commit()
                 count = int(cur.rowcount)
         self._invalidate_stats_cache()
         return count
 
-    def delete_all_data(self, include_glossary: bool = False, include_rag: bool = True) -> Dict[str, int]:
-        deleted_poems = deleted_glossary = deleted_rag = 0
+    def delete_all_data(self, include_glossary: bool = False) -> Dict[str, int]:
+        deleted_poems = deleted_glossary = 0
         if self.active_mode == "mongodb":
             deleted_poems = int(self.mongo_db["poems"].delete_many({}).deleted_count)
             try:
@@ -1190,12 +1334,6 @@ class ArchiveManager:
                 pass
             if include_glossary:
                 deleted_glossary = int(self.mongo_db["glossary"].delete_many({}).deleted_count)
-            if include_rag:
-                try:
-                    rag_filter = {} if include_glossary else {"doc_id": {"$regex": "^poem::"}}
-                    deleted_rag = int(self.mongo_db[RAG_COLLECTION_NAME].delete_many(rag_filter).deleted_count)
-                except Exception:
-                    pass
         else:
             with sqlite3.connect(self.sqlite_path) as conn:
                 deleted_poems = int(conn.execute("DELETE FROM poems").rowcount)
@@ -1207,7 +1345,6 @@ class ArchiveManager:
         return {
             "deleted_poems": deleted_poems,
             "deleted_glossary": deleted_glossary,
-            "deleted_rag": deleted_rag,
         }
 
     def list_glossary(self, q: str = "") -> List[Dict]:
@@ -1382,23 +1519,13 @@ class ArchiveManager:
 HASSANIYA_ANALYSIS_SYSTEM_PROMPT = """أنت باحث أكاديمي وعروضي متخصص في الشعر الشعبي الحساني («لغن») وبحوره («لَبْتُوتَة»، ومفردها «بَتْ»). التزم بدقة بالمنهجية التالية:
 1. أساس الوزن في «لغن»: عدّ الحروف المتحركة في الوحدة الشعرية المسماة «تافلويت» (جمعها «تيفلواتن») مع إهمال السواكن؛ فالحرف المتحرك يُعدّ واحداً، وإذا تبعه ساكن يُضمّ إليه في التقطيع الإيقاعي، مع مراعاة الابتداء بالساكن واستخدام حرف (گ) للقاف المعقودة.
 2. وحدات «لغن» وأجناسه:
-   - الطلعة: وحدة شائعة تتكوّن من ثلاث «تيفلواتن» برويّ واحد.
-   - الكاف (الگاف): وحدة تتكوّن غالباً من أربع أو ست أو ثماني «تيفلواتن».
-   - التبراع: فن نسائي يقوم غالباً على تافلويتين متفقتي القافية والوزن.
-   - الظّهر: المقام أو النغم الموسيقي الذي يرافق أداء البحر ويمنحه لحنه الخاص (اذكره في حقل zahr_mode إن أمكن تحديده).
+  - الطلعة: وحدة شائعة تتكوّن من ثلاث «تيفلواتن» برويّ واحد.
+  - الكاف (الگاف): وحدة تتكوّن غالباً من أربع أو ست أو ثماني «تيفلواتن».
+  - التبراع: فن نسائي يقوم غالباً على تافلويتين متفقتي القافية والوزن.
+  - الظّهر: المقام أو النغم الموسيقي الذي يرافق أداء البحر ويمنحه لحنه الخاص (اذكره في حقل zahr_mode إن أمكن تحديده).
 3. أبرز بحور «لَبْتُوتَة» المعتمدة في التصنيف:
-   - التيدوم (من أقدم البحور المعروفة في الموزون الحساني).
-   - البت الكبير (من الأبحر الجامعة، يجمع أوزاناً من مراحل سابقة، 9 متحركات فأكثر).
-   - بوعمران (7 متحركات — مشهور في الفخر والحماسة).
-   - المزارگ (موضوعات اجتماعية وشعبية).
-   - المصارع (الفخر والمآثر).
-   - إملخ واسغير (القصائد القصيرة والمواضيع العاطفية؛ اسغير 6 متحركات).
-   - الواكدي (الغزل والحب).
-   - أحويويص (بحر حماسي له تقطيع ومقاطع مميزة).
-   - الدگسري (إيقاع سريع يناسب الاحتفالات).
-   - المشكل (الألغاز الشعرية).
-   - بحور أخرى: إمريميدة، لبتيت التام (8 متحركات)، لبتيت الناقص (7 متحركات)، السروزي، الرسم، لبير (6 متحركات)، بغزز، بت اثنين، بت اثلاثة، وحثو اجراد.
-4. استخرج أهم المفردات الحسانية الأصيلة مع شرحها بالعربية الفصحى والإنجليزية.
+  - التيدوم، البت الكبير (9 متحركات فأكثر)، بوعمران (7)، لبتيت التام (8)، لبتيت الناقص (7)، إملخ واسغير (6)، لبير (6)، المزارگ، المصارع، الواكدي، أحويويص، الدگسري، المشكل، إمريميدة، السروزي، الرسم، بغزز، بت اثنين، بت اثلاثة، وحثو اجراد.
+4. استخرج أهم المفردات الحسانية الأصيلة (من 2 إلى 8 مفردات على الأقل) مع شرحها بالعربية الفصحى والإنجليزية.
 5. قدّم ترجمة أدبية دقيقة للإنجليزية والفرنسية."""
 
 JSON_ANALYSIS_SCHEMA_HINT = """أعد كائن JSON صالحاً فقط (دون أي نص خارجه) وفق هذه البنية الحرفية:
@@ -1501,9 +1628,104 @@ def extract_json_object(raw_text: str) -> str:
     return txt
 
 
+def coerce_analysis_payload(raw_json_str: str, poem_text: str) -> Dict:
+    """تطبيع مخرجات الذكاء الاصطناعي بمرونة لمنع فشل التحقق بسبب حقول ناقصة أو قيم null."""
+    parsed = json.loads(extract_json_object(raw_json_str))
+    if not isinstance(parsed, dict):
+        raise ValueError("صيغة JSON غير صالحة من المزوّد.")
+
+    def _as_str(v: Any, default: str = "") -> str:
+        if v is None:
+            return default
+        if isinstance(v, list):
+            return "\n".join(str(x) for x in v if x is not None).strip() or default
+        return str(v).strip() or default
+
+    def _as_int(v: Any, default: int = 7) -> int:
+        if isinstance(v, bool):
+            return default
+        if isinstance(v, (int, float)):
+            return max(1, min(20, int(round(v))))
+        m = re.search(r"\d+", str(v or ""))
+        return max(1, min(20, int(m.group(0)))) if m else default
+
+    raw_lines = parsed.get("lines")
+    clean_lines: List[Dict] = []
+    if isinstance(raw_lines, list):
+        for item in raw_lines:
+            if not isinstance(item, dict):
+                continue
+            orig = _as_str(item.get("original_line"))
+            if not orig:
+                continue
+            clean_lines.append({
+                "original_line": orig,
+                "phonetic_diacritized": _as_str(item.get("phonetic_diacritized"), orig),
+                "mutaharrikat_count": _as_int(item.get("mutaharrikat_count"), 7),
+                "estimated_meter": _as_str(item.get("estimated_meter"), _as_str(parsed.get("dominant_meter"), "قيد التدقيق العروضي")),
+                "rhyme_ending": _as_str(item.get("rhyme_ending"), "—"),
+            })
+
+    if not clean_lines:
+        clean_lines = local_engine.analyze(poem_text).get("lines", [])
+
+    raw_gloss = parsed.get("glossary")
+    clean_gloss: List[Dict] = []
+    if isinstance(raw_gloss, list):
+        for g in raw_gloss:
+            if not isinstance(g, dict):
+                continue
+            term = _as_str(g.get("term") or g.get("word"))
+            if not term:
+                continue
+            clean_gloss.append({
+                "term": term,
+                "arabic_meaning": _as_str(g.get("arabic_meaning") or g.get("meaning")),
+                "english_meaning": _as_str(g.get("english_meaning") or g.get("english")),
+            })
+
+    cleaned = {
+        "poem_type": _as_str(parsed.get("poem_type"), "نص موزون (لغن)"),
+        "dominant_meter": _as_str(parsed.get("dominant_meter"), "قيد التدقيق العروضي"),
+        "dominant_rhyme": _as_str(parsed.get("dominant_rhyme"), clean_lines[0]["rhyme_ending"] if clean_lines else "—"),
+        "zahr_mode": _as_str(parsed.get("zahr_mode")),
+        "cultural_context": _as_str(parsed.get("cultural_context")),
+        "linguistic_notes": _as_str(parsed.get("linguistic_notes")),
+        "lines": clean_lines,
+        "glossary": clean_gloss,
+        "english_translation": _as_str(parsed.get("english_translation")),
+        "french_translation": _as_str(parsed.get("french_translation")),
+    }
+    return AIPoemAnalysis.model_validate(cleaned).model_dump()
+
+
+def coerce_batch_split_payload(raw_json_str: str) -> Dict:
+    parsed = json.loads(extract_json_object(raw_json_str))
+    if isinstance(parsed, list):
+        raw_poems = parsed
+    elif isinstance(parsed, dict):
+        raw_poems = parsed.get("poems") or parsed.get("items") or []
+    else:
+        raw_poems = []
+
+    poems = []
+    for item in raw_poems:
+        if not isinstance(item, dict):
+            continue
+        txt = str(item.get("poem_text") or item.get("text") or "").strip()
+        if not txt:
+            continue
+        poems.append({
+            "title": str(item.get("title") or "").strip(),
+            "poet": str(item.get("poet") or "").strip(),
+            "poem_text": txt,
+        })
+    return {"poems": poems}
+
+
 def http_post_json(url: str, payload: Dict, headers: Dict[str, str], timeout: int = 65) -> Dict:
     data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-    req_headers = {"Content-Type": "application/json", "Accept": "application/json", "User-Agent": "ALBIDAN-AI-Lab/4.2"}
+    req_headers = {"Content-Type": "application/json", "Accept": "application/json", "User-Agent": "ALBIDAN-AI-Lab/5.1"}
     req_headers.update(headers)
     req = urllib.request.Request(url, data=data, headers=req_headers, method="POST")
     try:
@@ -1636,12 +1858,16 @@ def run_gemini_on_media_bytes(raw_bytes: bytes, mime_type: str, suffix: str, pro
 def analyze_with_gemini(poem_text: str, model_name: str, api_key: str) -> Tuple[Dict, str]:
     client = genai.Client(api_key=api_key)
     cfg = types.GenerateContentConfig(
-        system_instruction=HASSANIYA_ANALYSIS_SYSTEM_PROMPT,
+        system_instruction=f"{HASSANIYA_ANALYSIS_SYSTEM_PROMPT}\n\n{JSON_ANALYSIS_SCHEMA_HINT}",
         response_mime_type="application/json",
-        response_schema=AIPoemAnalysis,
     )
-    resp, used_model = generate_content_safe(client, model_name, f"حلّل هذا النص الشعري الحساني تحليلاً أكاديمياً وعروضياً كاملاً:\n\n{poem_text}", cfg)
-    return AIPoemAnalysis.model_validate_json(resp.text).model_dump(), used_model
+    resp, used_model = generate_content_safe(
+        client,
+        model_name,
+        f"حلّل هذا النص الشعري الحساني تحليلاً أكاديمياً وعروضياً كاملاً وأعد JSON فقط:\n\n{poem_text}",
+        cfg,
+    )
+    return coerce_analysis_payload(resp.text or "", poem_text), used_model
 
 
 def analyze_with_groq(poem_text: str, api_key: str) -> Tuple[Dict, str]:
@@ -1653,7 +1879,7 @@ def analyze_with_groq(poem_text: str, api_key: str) -> Tuple[Dict, str]:
         user_prompt=f"حلّل هذا النص الشعري الحساني تحليلاً أكاديمياً وعروضياً كاملاً وأعد JSON فقط:\n\n{poem_text}",
         json_mode=True,
     )
-    return AIPoemAnalysis.model_validate_json(extract_json_object(raw)).model_dump(), GROQ_MODEL
+    return coerce_analysis_payload(raw, poem_text), GROQ_MODEL
 
 
 def analyze_with_openrouter(poem_text: str, api_key: str) -> Tuple[Dict, str]:
@@ -1670,7 +1896,7 @@ def analyze_with_openrouter(poem_text: str, api_key: str) -> Tuple[Dict, str]:
                 json_mode=True,
                 extra_headers=extra,
             )
-            return AIPoemAnalysis.model_validate_json(extract_json_object(raw)).model_dump(), model
+            return coerce_analysis_payload(raw, poem_text), model
         except Exception as exc:
             last_exc = exc
     raise last_exc if last_exc else RuntimeError("تعذر الاتصال بـ OpenRouter.")
@@ -1684,25 +1910,25 @@ def analyze_poem_multi_provider(poem_text: str, model_name: str, key_ctx: AIKeyC
                 data, used_model = analyze_with_groq(poem_text, key_ctx.groq_key)
                 return data, key_ctx.tag("groq", used_model), None
             except Exception as exc:
-                errors.append(f"Groq: {exc}")
+                errors.append(f"Groq: {str(exc)[:110]}")
         elif provider == "gemini" and key_ctx.gemini_key:
             try:
                 data, used_model = analyze_with_gemini(poem_text, model_name, key_ctx.gemini_key)
                 return data, key_ctx.tag("gemini", used_model), None
             except Exception as exc:
-                errors.append(f"Gemini: {exc}")
+                errors.append(f"Gemini: {str(exc)[:110]}")
         elif provider == "openrouter" and key_ctx.openrouter_key:
             try:
                 data, used_model = analyze_with_openrouter(poem_text, key_ctx.openrouter_key)
                 return data, key_ctx.tag("openrouter", used_model), None
             except Exception as exc:
-                errors.append(f"OpenRouter: {exc}")
+                errors.append(f"OpenRouter: {str(exc)[:110]}")
 
     local_res = local_engine.analyze(poem_text)
     if key_ctx.preferred_provider == "local":
         return local_res, "المحرك العروضي المحلي", None
     if errors:
-        return local_res, "Local (Fallback)", "تم العرض بالمحرك العروضي المحلي لأن المزودين السحابيين مشغولون حالياً."
+        return local_res, "Local (Fallback)", f"تم التحويل للمحرك المحلي بسبب انشغال المزودين ({' | '.join(errors[:2])})."
     return local_res, "المحرك العروضي المحلي", "لا توجد مفاتيح ذكاء اصطناعي مفعّلة حالياً؛ تم التحليل بالمحرك العروضي المحلي المجاني."
 
 
@@ -1737,21 +1963,29 @@ def split_poems_multi_provider(raw_text: str, model_name: str, default_poet: str
                     user_prompt=f"افصل جميع القصائد الحسانية في هذا النص إلى قائمة JSON مهيكلة:\n\n{raw_text}",
                     json_mode=True,
                 )
-                parsed = BatchSplitResult.model_validate_json(extract_json_object(raw)).model_dump()
-                return _format_batch_split_result(parsed, default_poet, default_region), key_ctx.tag("groq", GROQ_MODEL)
+                parsed = coerce_batch_split_payload(raw)
+                items = _format_batch_split_result(parsed, default_poet, default_region)
+                if items:
+                    return items, key_ctx.tag("groq", GROQ_MODEL)
             except Exception as exc:
                 last_exc = exc
         elif provider == "gemini" and key_ctx.gemini_key:
             try:
                 client = genai.Client(api_key=key_ctx.gemini_key)
                 cfg = types.GenerateContentConfig(
-                    system_instruction=BATCH_SPLIT_SYSTEM_PROMPT,
+                    system_instruction=f"{BATCH_SPLIT_SYSTEM_PROMPT}\n\n{BATCH_SPLIT_SCHEMA_HINT}",
                     response_mime_type="application/json",
-                    response_schema=BatchSplitResult,
                 )
-                resp, used_model = generate_content_safe(client, model_name, f"افصل جميع القصائد الحسانية في هذا النص إلى قائمة مهيكلة:\n\n{raw_text}", cfg)
-                parsed = BatchSplitResult.model_validate_json(resp.text).model_dump()
-                return _format_batch_split_result(parsed, default_poet, default_region), key_ctx.tag("gemini", used_model)
+                resp, used_model = generate_content_safe(
+                    client,
+                    model_name,
+                    f"افصل جميع القصائد الحسانية في هذا النص إلى قائمة JSON مهيكلة:\n\n{raw_text}",
+                    cfg,
+                )
+                parsed = coerce_batch_split_payload(resp.text or "")
+                items = _format_batch_split_result(parsed, default_poet, default_region)
+                if items:
+                    return items, key_ctx.tag("gemini", used_model)
             except Exception as exc:
                 last_exc = exc
         elif provider == "openrouter" and key_ctx.openrouter_key:
@@ -1766,8 +2000,10 @@ def split_poems_multi_provider(raw_text: str, model_name: str, default_poet: str
                         json_mode=True,
                         extra_headers={"HTTP-Referer": "https://albidan.org", "X-Title": "ALBIDAN AI Lab"},
                     )
-                    parsed = BatchSplitResult.model_validate_json(extract_json_object(raw)).model_dump()
-                    return _format_batch_split_result(parsed, default_poet, default_region), key_ctx.tag("openrouter", model)
+                    parsed = coerce_batch_split_payload(raw)
+                    items = _format_batch_split_result(parsed, default_poet, default_region)
+                    if items:
+                        return items, key_ctx.tag("openrouter", model)
                 except Exception as exc:
                     last_exc = exc
     raise last_exc if last_exc else RuntimeError("لا يتوفر مزود ذكاء اصطناعي للتقسيم الذكي.")
@@ -1789,7 +2025,7 @@ def transcribe_with_groq_whisper(audio_bytes: bytes, filename: str, mime_type: s
         headers={
             "Authorization": f"Bearer {api_key}",
             "Content-Type": content_type,
-            "User-Agent": "ALBIDAN-AI-Lab/4.2",
+            "User-Agent": "ALBIDAN-AI-Lab/5.1",
         },
         method="POST",
     )
@@ -1923,7 +2159,7 @@ def test_single_provider_key(provider: str, api_key: str) -> Dict:
 # =============================================================================
 # 8. تطبيق FastAPI وترويسات الأمان والـ SEO/GEO
 # =============================================================================
-app = FastAPI(title="ALBIDAN AI Lab — Academic Hassaniya Corpus API", version="5.0.0")
+app = FastAPI(title="ALBIDAN AI Lab — Academic Hassaniya Corpus API", version="5.1.0")
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 
 
@@ -1935,13 +2171,6 @@ async def security_headers_middleware(request: Request, call_next):
     response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
     return response
 
-
-# دمج محرك البحث المعرفي الهجين السحابي (Cloud Hybrid RAG)
-try:
-    from hassaniya_rag_router import router as hassaniya_rag_router
-    app.include_router(hassaniya_rag_router)
-except ImportError:
-    pass
 
 archive = ArchiveManager(MONGODB_URI, MONGODB_DB_NAME)
 local_engine = LocalHassaniyaEngine()
@@ -1958,7 +2187,7 @@ def serve_home(request: Request):
 
 
 # -----------------------------------------------------------------------------
-# صفحات SEO ومحركات البحث بالذكاء الاصطناعي (SSR Poems + Sitemap + llms.txt)
+# صفحات SEO ومحركات البحث الأكاديمية (SSR Poems + Sitemap + llms.txt)
 # -----------------------------------------------------------------------------
 @app.get("/poem/{record_id}", response_class=HTMLResponse)
 def serve_poem_ssr(record_id: str, request: Request):
@@ -1987,6 +2216,11 @@ def serve_poem_ssr(record_id: str, request: Request):
         "spatialCoverage": region,
         "text": poem_text,
         "url": canonical,
+        "isPartOf": {
+            "@type": "Dataset",
+            "name": "ALBIDAN: Digital Corpus and Prosody Lab of Hassaniya Poetry",
+            "identifier": f"https://doi.org/{ALBIDAN_DOI}",
+        },
         "publisher": {"@type": "Organization", "name": "ALBIDAN AI Lab — مختبر البيظان"},
     }
     en_trans = analysis.get("english_translation") or ""
@@ -2000,6 +2234,9 @@ def serve_poem_ssr(record_id: str, request: Request):
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>{html.escape(title)} — {html.escape(poet)} | مختبر البيظان (ALBIDAN)</title>
   <meta name="description" content="{html.escape(f'{title} — {poet} ({ptype}، {meter}): {excerpt}')}" />
+  <meta name="citation_title" content="{html.escape(title)}" />
+  <meta name="citation_author" content="{html.escape(poet)}" />
+  <meta name="citation_doi" content="{ALBIDAN_DOI}" />
   <link rel="canonical" href="{canonical}" />
   <meta property="og:type" content="article" />
   <meta property="og:title" content="{html.escape(title)} — {html.escape(poet)}" />
@@ -2017,7 +2254,6 @@ def serve_poem_ssr(record_id: str, request: Request):
     .ltr{{direction:ltr;text-align:left;white-space:pre-line}}
     .actions{{display:flex;gap:8px;flex-wrap:wrap;margin-top:1.4rem}}
     .btn{{padding:.55rem 1rem;border-radius:9px;background:#D8B254;color:#14100C;font-weight:700;font-size:.86rem}}
-    .btn-sec{{background:#151310;color:#F4EFE6;border:1px solid rgba(216,178,84,.3)}}
   </style>
 </head>
 <body>
@@ -2073,19 +2309,23 @@ def serve_llms_txt(request: Request):
 
 > Open academic platform dedicated to Hassaniya Arabic (ISO 639-3: `mey`) oral and written poetry from the Moroccan Sahara, Mauritania, and the Hassaniya cultural sphere. Founded and developed by Aggar Lahbib (أڭار الحبيب).
 
+## Academic Identifiers
+- Zenodo Concept DOI: https://doi.org/{ALBIDAN_DOI}
+- Founder ORCID: https://orcid.org/{ALBIDAN_ORCID}
+- License: CC BY-NC-SA 4.0
+
 ## Live Corpus Statistics
 - Documented Poems: {stats['poems_count']}
-- Prosodic Hemistichs (Teflouit / تافلويت): {stats['lines_count']}
+- Prosodic Hemistichs (Taflowit / تافلويت): {stats['lines_count']}
 - Growing Hassaniya Glossary Terms: {stats['terms_count']}
 
 ## Core Prosody Reference (عروض الشعر الحساني «لغن» — لَبْتُوتَة)
-- **Lebtouta (لَبْتُوتَة, sg. Bett / بَتْ):** The poetic meters of Hassaniya poetry («لغن»), measured by counting vocalized consonants (Mutaharrikat / المتحركات) while disregarding unvocalized consonants (which attach rhythmically to the preceding vocalized letter).
+- **Lebtouta (لَبْتُوتَة, sg. Bett / بَتْ):** The poetic meters of Hassaniya poetry («لغن»), measured by counting vocalized consonants (Mutaharrikat / المتحركات) while disregarding unvocalized consonants.
 - **Taflowit (تافلويت, pl. Tiflouaten / تيفلواتن):** The base poetic hemistich / prosodic unit on which meter is measured.
 - **Tal'aa (طلعة):** A common poetic unit of three Tiflouaten sharing a single rhyme.
 - **Gaf / Kaf (الكاف / الگاف):** A poetic stanza typically composed of four, six, or eight Tiflouaten.
 - **Tebraa (تبراع):** Women's lyrical form, typically two rhyming Tiflouaten.
-- **Zahr (الظّهر):** The musical mode/melody accompanying the performance of a meter and giving it its distinct tune.
-- **Primary & Classical Meters (لَبْتُوتَة):** Et-Tidoum (التيدوم), El-Bett El-Kbir (البت الكبير), Bouamrane (بوعمران — 7 mutaharrikat, pride & valor), El-Mzareg (المزارگ — social), El-Msare' (المصارع — valor), Imlakh & Esghir (إملخ واسغير — short & emotional), El-Wakedi (الواكدي — love/ghazal), Ahwiwis (أحويويص — enthusiastic), Ed-Degsri (الدگسري — fast celebratory), El-Moshkel (المشكل — riddles), plus Imrimida, Lebteit Et-tam (8), Lebteit En-naqes (7), Es-Serouzi, Er-Rasm, Lbeyr (6), Baghzez, Bett Ethnayn, Bett Ethlatha, and Hathw Ajrad.
+- **Zahr (الظّهر):** The musical mode/melody accompanying the performance of a meter.
 - **Orthography:** Uses `گ` consistently for the voiced velar Hassaniya /g/ (القاف المعقودة).
 
 ## Public Academic Endpoints
@@ -2101,7 +2341,7 @@ def serve_llms_txt(request: Request):
 # -----------------------------------------------------------------------------
 @app.get("/health")
 def health_check():
-    return {"status": "ok", "db_mode": archive.active_mode, "version": "5.0.0"}
+    return {"status": "ok", "db_mode": archive.active_mode, "version": "5.1.0"}
 
 
 @app.get("/api/stats")
@@ -2193,36 +2433,57 @@ async def api_admin_enrich_glossary(
 ):
     """تحليل دفعة من القصائد المحلية بالذكاء الاصطناعي (متعدد المزودين) لاستخراج المفردات وتغذية المعجم."""
     require_admin(x_admin_pin, request)
-    key_ctx = AIKeyContext(x_user_groq_key, x_user_gemini_key, x_user_openrouter_key, x_preferred_provider)
+    pref = req.preferred_provider if req.preferred_provider != "auto" else (x_preferred_provider or "auto")
+    key_ctx = AIKeyContext(x_user_groq_key, x_user_gemini_key, x_user_openrouter_key, pref)
     if not key_ctx.has_any_key():
         raise HTTPException(status_code=400, detail="لا يوجد مفتاح ذكاء اصطناعي مجاني مضبوط (Groq أو Gemini أو OpenRouter).")
+
     model = req.model_name if req.model_name in ALLOWED_MODELS else DEFAULT_GEMINI_MODEL
     all_poems = archive.list_poems()
     candidates = [
         p for p in all_poems
-        if (not str(p.get("source_engine", "")).startswith(("AI", "Groq", "Gemini", "OpenRouter", "BYOK")) or not (p.get("analysis") or {}).get("glossary"))
+        if (not is_ai_engine(p.get("source_engine", "")) or not (p.get("analysis") or {}).get("glossary"))
         and (p.get("poem_text") or "").strip()
     ][: req.limit]
 
+    if not candidates:
+        return {
+            "processed": 0,
+            "enriched": 0,
+            "failed": 0,
+            "terms_extracted": 0,
+            "message": "جميع القصائد المؤرشفة حالياً محلّلة بالذكاء الاصطناعي ومثرية بالمفردات بالفعل.",
+        }
+
     enriched, failed, added_terms = 0, 0, 0
-    for rec in candidates:
+    last_warn = ""
+    for idx, rec in enumerate(candidates):
         try:
-            analysis, source_engine, _ = await run_in_threadpool(analyze_poem_multi_provider, rec["poem_text"], model, key_ctx)
-            if not source_engine.startswith("Local") and source_engine != "المحرك العروضي المحلي":
+            analysis, source_engine, warn = await run_in_threadpool(analyze_poem_multi_provider, rec["poem_text"], model, key_ctx)
+            if is_ai_engine(source_engine):
                 archive.update_poem_analysis(rec["id"], analysis, f"AI • {source_engine}")
                 enriched += 1
                 added_terms += len(analysis.get("glossary") or [])
             else:
                 failed += 1
-        except Exception:
+                if warn:
+                    last_warn = warn
+        except Exception as exc:
             failed += 1
+            last_warn = str(exc)[:120]
+        if idx < len(candidates) - 1:
+            await run_in_threadpool(time.sleep, 0.8)
+
+    msg = f"تم إثراء {enriched} قصيدة واستخراج {added_terms} مفردة للمعجم (فشل: {failed})."
+    if failed > 0 and last_warn:
+        msg += f" — ملاحظة: {last_warn}"
 
     return {
         "processed": len(candidates),
         "enriched": enriched,
         "failed": failed,
         "terms_extracted": added_terms,
-        "message": f"تم إثراء {enriched} قصيدة واستخراج {added_terms} مفردة للمعجم (فشل: {failed}).",
+        "message": msg,
     }
 
 
@@ -2388,7 +2649,7 @@ async def api_import_file(
 async def api_import_batch_docx(
     request: Request,
     file: UploadFile = File(...),
-    use_ai_split: bool = Form(True),
+    use_ai_split: bool = Form(False),
     default_poet: str = Form(""),
     default_region: str = Form(DEFAULT_REGION_LABEL),
     model_name: str = Form(DEFAULT_GEMINI_MODEL),
@@ -2419,31 +2680,25 @@ async def api_import_batch_docx(
     except Exception as exc:
         raise HTTPException(status_code=400, detail=f"تعذر قراءة الملف: {exc}")
     if not plain_text.strip():
-        raise HTTPException(status_code=400, detail="الملف فارغ ولا يحتوي على نصوص.")
+        raise HTTPException(status_code=400, detail="الملف فارغ ولا يحتوي على نصوص قابلة للقراءة.")
 
     warning, items, method = None, [], "structural"
-    if use_ai_split and key_ctx.has_any_key() and key_ctx.preferred_provider != "local" and len(plain_text) <= 35000:
+    # نستخدم التقسيم الذكي بالذكاء الاصطناعي فقط للملفات القصيرة (≤ 12000 حرف) لتفادي اقتطاع الدواوين الطويلة
+    if use_ai_split and key_ctx.has_any_key() and key_ctx.preferred_provider != "local" and len(plain_text) <= 12000:
         try:
             items, used_model = await run_in_threadpool(split_poems_multi_provider, plain_text, model_name, default_poet, default_region, key_ctx)
             method = f"ai • {used_model}"
         except Exception as exc:
-            warning = f"تعذر التقسيم الذكي ({exc})، تم التحويل للتقسيم الهيكلي السريع."
+            warning = f"تعذر التقسيم الذكي ({str(exc)[:90]})، تم التحويل للتقسيم الهيكلي الشامل."
+
     if not items:
         if ext == ".docx":
             items = await run_in_threadpool(split_docx_structurally, raw, default_poet, default_region)
         else:
-            blocks = [b.strip() for b in re.split(r"\n\s*\n", plain_text) if b.strip()]
-            items = []
-            for i, b in enumerate(blocks, start=1):
-                c_title, c_poet = clean_title_and_poet(f"قصيدة {i}", default_poet.strip() or DEFAULT_POET_LABEL)
-                items.append({
-                    "title": c_title,
-                    "poet": c_poet,
-                    "region": default_region.strip() or DEFAULT_REGION_LABEL,
-                    "poem_text": b,
-                })
-        if use_ai_split and len(plain_text) > 35000:
-            warning = "الملف طويل جداً، تم استخدام التقسيم الهيكلي السريع لضمان عدم فقدان أي قصيدة."
+            items = split_plain_text_into_poems(plain_text, default_poet, default_region)
+        if use_ai_split and len(plain_text) > 12000:
+            warning = f"الملف طويل ({len(plain_text)} حرف)، تم استخدام الاستخراج الهيكلي الشامل لضمان استخراج كامل الديوان ({len(items)} قصيدة) دون اقتطاع."
+
     del raw
     return {"count": len(items), "method": method, "warning": warning, "items": items}
 
@@ -2506,12 +2761,12 @@ def api_bulk_delete_poems(req: BulkDeletePoemsRequest, request: Request, x_admin
 @app.post("/api/poems/delete-all")
 def api_delete_all_poems(req: DeleteAllArchiveRequest, request: Request, x_admin_pin: Optional[str] = Header(default=None)):
     require_admin(x_admin_pin, request)
-    stats = archive.delete_all_data(include_glossary=req.include_glossary, include_rag=req.include_rag)
+    stats = archive.delete_all_data(include_glossary=req.include_glossary)
     return {
         **stats,
         "message": (
             f"تم الحذف الشامل بنجاح (القصائد: {stats['deleted_poems']}، "
-            f"المعجم: {stats['deleted_glossary']}، مقاطع البحث: {stats['deleted_rag']})."
+            f"المعجم: {stats['deleted_glossary']})."
         ),
     }
 
