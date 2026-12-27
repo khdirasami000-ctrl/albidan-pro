@@ -2,6 +2,7 @@ import os
 import re
 import io
 import hmac
+import hashlib
 import time
 import json
 import uuid
@@ -81,12 +82,21 @@ PUBLIC_DAILY_AI_LIMIT = int(os.getenv("PUBLIC_DAILY_AI_LIMIT", "6") or "6")
 ALLOWED_MODELS = {
     "gemini-2.5-flash",
     "gemini-2.5-flash-lite",
-    "gemini-2.0-flash",
+    "gemini-3.0-flash",
+    "gemini-3.5-flash-lite",
+    "gemini-3.8-flash",
+    "gemini-flash-latest",
 }
-FALLBACK_MODELS = ["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash"]
+FALLBACK_MODELS = [
+    "gemini-2.5-flash",
+    "gemini-2.5-flash-lite",
+    "gemini-3.5-flash-lite",
+    "gemini-3.8-flash",
+    "gemini-flash-latest",
+]
 
 _env_gemini_model = os.getenv("GEMINI_MODEL", "gemini-2.5-flash").strip()
-DEFAULT_GEMINI_MODEL = _env_gemini_model if _env_gemini_model in ALLOWED_MODELS else "gemini-2.5-flash"
+DEFAULT_GEMINI_MODEL = _env_gemini_model or "gemini-2.5-flash"
 
 ADMIN_PIN = os.getenv("ADMIN_PIN", "").strip()
 PROTECT_PUBLIC_WRITES = True  # التعديل والإضافة والتصدير للمسؤول فقط
@@ -1723,9 +1733,28 @@ def coerce_batch_split_payload(raw_json_str: str) -> Dict:
     return {"poems": poems}
 
 
+def http_get_json(url: str, headers: Optional[Dict[str, str]] = None, timeout: int = 15) -> Dict:
+    req_headers = {"Accept": "application/json", "User-Agent": "ALBIDAN-AI-Lab/5.2"}
+    if headers:
+        req_headers.update(headers)
+    req = urllib.request.Request(url, headers=req_headers, method="GET")
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return json.loads(resp.read().decode("utf-8", errors="ignore"))
+    except urllib.error.HTTPError as exc:
+        body = ""
+        try:
+            body = exc.read().decode("utf-8", errors="ignore")[:300]
+        except Exception:
+            pass
+        raise RuntimeError(f"HTTP {exc.code}: {body or exc.reason}") from exc
+    except Exception as exc:
+        raise RuntimeError(str(exc)) from exc
+
+
 def http_post_json(url: str, payload: Dict, headers: Dict[str, str], timeout: int = 65) -> Dict:
     data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-    req_headers = {"Content-Type": "application/json", "Accept": "application/json", "User-Agent": "ALBIDAN-AI-Lab/5.1"}
+    req_headers = {"Content-Type": "application/json", "Accept": "application/json", "User-Agent": "ALBIDAN-AI-Lab/5.2"}
     req_headers.update(headers)
     req = urllib.request.Request(url, data=data, headers=req_headers, method="POST")
     try:
@@ -1740,6 +1769,250 @@ def http_post_json(url: str, payload: Dict, headers: Dict[str, str], timeout: in
         raise RuntimeError(f"HTTP {exc.code}: {body or exc.reason}") from exc
     except Exception as exc:
         raise RuntimeError(str(exc)) from exc
+
+
+# =============================================================================
+# الاكتشاف التلقائي للنماذج النشطة من كل مزوّد (مع تخزين مؤقت 30 دقيقة لمنع أخطاء 404 نهائياً)
+# =============================================================================
+_MODEL_DISCOVERY_CACHE: Dict[str, Tuple[float, List[str]]] = {}
+_MODEL_CACHE_TTL = 1800.0  # 30 دقيقة
+
+
+def _cache_key(prefix: str, api_key: str) -> str:
+    digest = hashlib.sha256((api_key or "").encode("utf-8")).hexdigest()[:12]
+    return f"{prefix}:{digest}"
+
+
+def _get_cached_models(key: str) -> Optional[List[str]]:
+    entry = _MODEL_DISCOVERY_CACHE.get(key)
+    if entry and (time.time() - entry[0]) < _MODEL_CACHE_TTL and entry[1]:
+        return list(entry[1])
+    return None
+
+
+def _set_cached_models(key: str, models: List[str]):
+    if models:
+        _MODEL_DISCOVERY_CACHE[key] = (time.time(), list(models))
+
+
+def _score_groq_chat_model(model_id: str) -> Tuple[int, str]:
+    m = model_id.lower()
+    if "llama-3.3-70b" in m:
+        return (100, m)
+    if "llama-4-maverick" in m:
+        return (96, m)
+    if "llama-4-scout" in m:
+        return (94, m)
+    if "qwen" in m and ("72b" in m or "32b" in m):
+        return (92, m)
+    if "gpt-oss-120b" in m:
+        return (90, m)
+    if "deepseek" in m and "70b" in m:
+        return (86, m)
+    if "kimi" in m:
+        return (85, m)
+    if "gpt-oss-20b" in m:
+        return (82, m)
+    if "qwen" in m:
+        return (80, m)
+    if "llama-3.1-70b" in m or "llama3-70b" in m:
+        return (78, m)
+    if "llama-3.1-8b" in m or "llama3-8b" in m:
+        return (70, m)
+    if "gemma" in m:
+        return (65, m)
+    if "compound" in m:
+        return (40, m)
+    return (55, m)
+
+
+def discover_groq_models(api_key: str, task: str = "chat") -> List[str]:
+    ck = _cache_key(f"groq_{task}", api_key)
+    cached = _get_cached_models(ck)
+    if cached:
+        return cached
+
+    fallback_chat = [
+        GROQ_MODEL,
+        "meta-llama/llama-4-scout-17b-16e-instruct",
+        "qwen/qwen3-32b",
+        "openai/gpt-oss-120b",
+        "llama-3.1-8b-instant",
+    ]
+    fallback_vision = [
+        GROQ_VISION_MODEL,
+        "meta-llama/llama-4-scout-17b-16e-instruct",
+        "meta-llama/llama-4-maverick-17b-128e-instruct",
+    ]
+    fallback_audio = [GROQ_WHISPER_MODEL, "whisper-large-v3-turbo", "whisper-large-v3"]
+
+    try:
+        res = http_get_json(
+            "https://api.groq.com/openai/v1/models",
+            headers={"Authorization": f"Bearer {api_key}"},
+            timeout=12,
+        )
+        all_ids = [
+            str(item.get("id", "")).strip()
+            for item in (res.get("data") or [])
+            if isinstance(item, dict) and item.get("id") and item.get("active", True) is not False
+        ]
+    except Exception:
+        all_ids = []
+
+    if not all_ids:
+        raw_fb = fallback_audio if task == "audio" else (fallback_vision if task == "vision" else fallback_chat)
+        return list(dict.fromkeys([m for m in raw_fb if m]))
+
+    if task == "audio":
+        found = [m for m in all_ids if "whisper" in m.lower()]
+        found.sort(key=lambda m: (0 if m == GROQ_WHISPER_MODEL else (1 if "v3-turbo" in m.lower() else (2 if "v3" in m.lower() else 3))))
+        result = found or fallback_audio
+    elif task == "vision":
+        bad = ("guard", "whisper", "tts", "embed")
+        found = [
+            m for m in all_ids
+            if not any(b in m.lower() for b in bad)
+            and any(k in m.lower() for k in ("llama-4", "scout", "maverick", "vision"))
+        ]
+        found.sort(key=lambda m: (0 if m == GROQ_VISION_MODEL else (1 if "scout" in m.lower() else 2)))
+        result = found or fallback_vision
+    else:
+        bad = ("whisper", "guard", "tts", "playai", "orpheus", "embed", "safeguard", "prompt-guard", "canopylabs", "speech")
+        found = [m for m in all_ids if not any(b in m.lower() for b in bad)]
+        found.sort(key=_score_groq_chat_model, reverse=True)
+        if GROQ_MODEL in found:
+            found.remove(GROQ_MODEL)
+            found.insert(0, GROQ_MODEL)
+        result = found or fallback_chat
+
+    deduped = list(dict.fromkeys([m for m in result if m]))
+    _set_cached_models(ck, deduped)
+    return deduped
+
+
+def _score_gemini_model(model_id: str) -> Tuple[int, int, int, int]:
+    m = model_id.lower()
+    ver = re.search(r"gemini-(\d+)(?:\.(\d+))?", m)
+    major = int(ver.group(1)) if ver else 0
+    minor = int(ver.group(2)) if (ver and ver.group(2)) else 0
+    # نفضل flash و flash-lite لحصتهما المجانية الأكبر وسرعتهما العالية
+    if "flash-lite" in m:
+        tier = 3
+    elif "flash" in m:
+        tier = 4
+    elif "pro" in m:
+        tier = 2
+    else:
+        tier = 1
+    stability = 0 if any(x in m for x in ("exp", "preview", "thinking")) else 1
+    return (major, minor, tier, stability)
+
+
+def discover_gemini_models(api_key: str, preferred_model: str = "") -> List[str]:
+    ck = _cache_key("gemini_live", api_key)
+    live_models = _get_cached_models(ck)
+
+    if not live_models:
+        bad_tokens = (
+            "embedding", "imagen", "veo", "aqa", "tts", "audio", "live",
+            "robotics", "computer-use", "image", "lyria", "learnlm", "nano", "bison", "gecko",
+        )
+        discovered: List[str] = []
+        try:
+            client = genai.Client(api_key=api_key)
+            for m in client.models.list():
+                raw_name = str(getattr(m, "name", "") or "").strip()
+                mid = raw_name.replace("models/", "", 1).strip()
+                if not mid.lower().startswith("gemini-"):
+                    continue
+                if any(b in mid.lower() for b in bad_tokens):
+                    continue
+                actions = getattr(m, "supported_actions", None) or getattr(m, "supported_generation_methods", None) or []
+                if actions:
+                    actions_lower = [str(a).lower() for a in actions]
+                    if not any("generatecontent" in a for a in actions_lower):
+                        continue
+                discovered.append(mid)
+            discovered.sort(key=_score_gemini_model, reverse=True)
+            live_models = list(dict.fromkeys(discovered))
+            if live_models:
+                _set_cached_models(ck, live_models)
+        except Exception:
+            live_models = []
+
+    if live_models:
+        ordered: List[str] = []
+        if preferred_model and preferred_model in live_models:
+            ordered.append(preferred_model)
+        for m in live_models:
+            if m not in ordered:
+                ordered.append(m)
+        return ordered[:6]
+
+    ordered_fb: List[str] = []
+    if preferred_model:
+        ordered_fb.append(preferred_model)
+    for m in FALLBACK_MODELS:
+        if m not in ordered_fb:
+            ordered_fb.append(m)
+    return ordered_fb
+
+
+def _score_openrouter_model(model_id: str) -> int:
+    m = model_id.lower()
+    if m == "openrouter/free":
+        return 100
+    if "qwen" in m and ("72b" in m or "32b" in m or "235b" in m):
+        return 95
+    if "llama-3.3-70b" in m or "llama-4" in m:
+        return 92
+    if "gemma-3-27b" in m:
+        return 88
+    if "deepseek" in m:
+        return 85
+    if "gemini" in m:
+        return 84
+    if "qwen" in m:
+        return 80
+    if "mistral" in m:
+        return 75
+    return 60
+
+
+def discover_openrouter_free_models(api_key: str) -> List[str]:
+    ck = _cache_key("openrouter_free", api_key)
+    cached = _get_cached_models(ck)
+    if cached:
+        return cached
+
+    found: List[str] = []
+    try:
+        res = http_get_json(
+            "https://openrouter.ai/api/v1/models",
+            headers={"Authorization": f"Bearer {api_key}"} if api_key else None,
+            timeout=12,
+        )
+        bad = ("vision", "vl-", "embed", "guard", "audio", "whisper", "flux", "image")
+        for item in (res.get("data") or []):
+            mid = str(item.get("id", "")).strip()
+            if mid.endswith(":free") and not any(b in mid.lower() for b in bad):
+                found.append(mid)
+    except Exception:
+        found = []
+
+    ordered: List[str] = ["openrouter/free"]
+    for m in OPENROUTER_FREE_MODELS:
+        if (not found or m in found) and m not in ordered:
+            ordered.append(m)
+    found.sort(key=_score_openrouter_model, reverse=True)
+    for m in found:
+        if m not in ordered:
+            ordered.append(m)
+
+    result = ordered[:6]
+    _set_cached_models(ck, result)
+    return result
 
 
 def build_multipart_form_data(fields: Dict[str, str], files: List[Tuple[str, str, str, bytes]]) -> Tuple[bytes, str]:
@@ -1801,31 +2074,24 @@ def call_openai_compatible_chat(
     return str(content or "").strip()
 
 
-def get_candidate_models(preferred: str) -> List[str]:
-    ordered = [preferred] if preferred and preferred in ALLOWED_MODELS else []
-    for m in FALLBACK_MODELS:
-        if m not in ordered:
-            ordered.append(m)
-    return ordered
-
-
-def generate_content_safe(client: genai.Client, preferred_model: str, contents, config=None) -> Tuple[object, str]:
-    last_exc = None
-    for model in get_candidate_models(preferred_model):
+def generate_content_safe(client: genai.Client, api_key: str, preferred_model: str, contents, config=None) -> Tuple[object, str]:
+    candidates = discover_gemini_models(api_key, preferred_model)
+    errors: List[str] = []
+    for model in candidates:
         try:
             kwargs = {"model": model, "contents": contents}
             if config is not None:
                 kwargs["config"] = config
             return client.models.generate_content(**kwargs), model
         except Exception as exc:
-            last_exc = exc
-    raise last_exc if last_exc else RuntimeError("تعذر الاتصال بخدمة Gemini.")
+            errors.append(f"{model}: {str(exc)[:90]}")
+    raise RuntimeError(" | ".join(errors[:2]) or "تعذر الاتصال بخدمة Gemini.")
 
 
 def run_gemini_on_media_bytes(raw_bytes: bytes, mime_type: str, suffix: str, prompt: str, preferred_model: str, api_key: str) -> Tuple[str, str]:
     client = genai.Client(api_key=api_key)
     if len(raw_bytes) <= FILES_API_THRESHOLD:
-        resp, used_model = generate_content_safe(client, preferred_model, [types.Part.from_bytes(data=raw_bytes, mime_type=mime_type), prompt])
+        resp, used_model = generate_content_safe(client, api_key, preferred_model, [types.Part.from_bytes(data=raw_bytes, mime_type=mime_type), prompt])
         return (resp.text or "").strip(), used_model
     tmp_path, uploaded = None, None
     try:
@@ -1840,7 +2106,7 @@ def run_gemini_on_media_bytes(raw_bytes: bytes, mime_type: str, suffix: str, pro
             uploaded = client.files.get(name=uploaded.name)
         if "FAILED" in str(getattr(uploaded, "state", "")).upper():
             raise RuntimeError("تعذرت معالجة الملف على خادم الذكاء الاصطناعي، جرّب صيغة MP3 أو PDF أصغر.")
-        resp, used_model = generate_content_safe(client, preferred_model, [uploaded, prompt])
+        resp, used_model = generate_content_safe(client, api_key, preferred_model, [uploaded, prompt])
         return (resp.text or "").strip(), used_model
     finally:
         if uploaded is not None:
@@ -1863,6 +2129,7 @@ def analyze_with_gemini(poem_text: str, model_name: str, api_key: str) -> Tuple[
     )
     resp, used_model = generate_content_safe(
         client,
+        api_key,
         model_name,
         f"حلّل هذا النص الشعري الحساني تحليلاً أكاديمياً وعروضياً كاملاً وأعد JSON فقط:\n\n{poem_text}",
         cfg,
@@ -1871,21 +2138,29 @@ def analyze_with_gemini(poem_text: str, model_name: str, api_key: str) -> Tuple[
 
 
 def analyze_with_groq(poem_text: str, api_key: str) -> Tuple[Dict, str]:
-    raw = call_openai_compatible_chat(
-        endpoint="https://api.groq.com/openai/v1/chat/completions",
-        api_key=api_key,
-        model=GROQ_MODEL,
-        system_prompt=f"{HASSANIYA_ANALYSIS_SYSTEM_PROMPT}\n\n{JSON_ANALYSIS_SCHEMA_HINT}",
-        user_prompt=f"حلّل هذا النص الشعري الحساني تحليلاً أكاديمياً وعروضياً كاملاً وأعد JSON فقط:\n\n{poem_text}",
-        json_mode=True,
-    )
-    return coerce_analysis_payload(raw, poem_text), GROQ_MODEL
+    candidates = discover_groq_models(api_key, task="chat")[:4]
+    errors: List[str] = []
+    for model in candidates:
+        try:
+            raw = call_openai_compatible_chat(
+                endpoint="https://api.groq.com/openai/v1/chat/completions",
+                api_key=api_key,
+                model=model,
+                system_prompt=f"{HASSANIYA_ANALYSIS_SYSTEM_PROMPT}\n\n{JSON_ANALYSIS_SCHEMA_HINT}",
+                user_prompt=f"حلّل هذا النص الشعري الحساني تحليلاً أكاديمياً وعروضياً كاملاً وأعد JSON فقط:\n\n{poem_text}",
+                json_mode=True,
+            )
+            return coerce_analysis_payload(raw, poem_text), model
+        except Exception as exc:
+            errors.append(f"{model}: {str(exc)[:90]}")
+    raise RuntimeError(" | ".join(errors[:2]) or "تعذر الاتصال بـ Groq.")
 
 
 def analyze_with_openrouter(poem_text: str, api_key: str) -> Tuple[Dict, str]:
-    last_exc = None
+    candidates = discover_openrouter_free_models(api_key)[:5]
+    errors: List[str] = []
     extra = {"HTTP-Referer": "https://albidan.org", "X-Title": "ALBIDAN AI Lab"}
-    for model in OPENROUTER_FREE_MODELS:
+    for model in candidates:
         try:
             raw = call_openai_compatible_chat(
                 endpoint="https://openrouter.ai/api/v1/chat/completions",
@@ -1898,8 +2173,8 @@ def analyze_with_openrouter(poem_text: str, api_key: str) -> Tuple[Dict, str]:
             )
             return coerce_analysis_payload(raw, poem_text), model
         except Exception as exc:
-            last_exc = exc
-    raise last_exc if last_exc else RuntimeError("تعذر الاتصال بـ OpenRouter.")
+            errors.append(f"{model}: {str(exc)[:90]}")
+    raise RuntimeError(" | ".join(errors[:2]) or "تعذر الاتصال بـ OpenRouter.")
 
 
 def analyze_poem_multi_provider(poem_text: str, model_name: str, key_ctx: AIKeyContext) -> Tuple[Dict, str, Optional[str]]:
@@ -1928,7 +2203,7 @@ def analyze_poem_multi_provider(poem_text: str, model_name: str, key_ctx: AIKeyC
     if key_ctx.preferred_provider == "local":
         return local_res, "المحرك العروضي المحلي", None
     if errors:
-        return local_res, "Local (Fallback)", f"تم التحويل للمحرك المحلي بسبب انشغال المزودين ({' | '.join(errors[:2])})."
+        return local_res, "Local (Fallback)", f"تم التحويل للمحرك المحلي بسبب انشغال المزودين ({' | '.join(errors[:3])})."
     return local_res, "المحرك العروضي المحلي", "لا توجد مفاتيح ذكاء اصطناعي مفعّلة حالياً؛ تم التحليل بالمحرك العروضي المحلي المجاني."
 
 
@@ -1954,21 +2229,22 @@ def split_poems_multi_provider(raw_text: str, model_name: str, default_poet: str
     last_exc = None
     for provider in key_ctx.provider_order():
         if provider == "groq" and key_ctx.groq_key:
-            try:
-                raw = call_openai_compatible_chat(
-                    endpoint="https://api.groq.com/openai/v1/chat/completions",
-                    api_key=key_ctx.groq_key,
-                    model=GROQ_MODEL,
-                    system_prompt=f"{BATCH_SPLIT_SYSTEM_PROMPT}\n\n{BATCH_SPLIT_SCHEMA_HINT}",
-                    user_prompt=f"افصل جميع القصائد الحسانية في هذا النص إلى قائمة JSON مهيكلة:\n\n{raw_text}",
-                    json_mode=True,
-                )
-                parsed = coerce_batch_split_payload(raw)
-                items = _format_batch_split_result(parsed, default_poet, default_region)
-                if items:
-                    return items, key_ctx.tag("groq", GROQ_MODEL)
-            except Exception as exc:
-                last_exc = exc
+            for gmodel in discover_groq_models(key_ctx.groq_key, task="chat")[:3]:
+                try:
+                    raw = call_openai_compatible_chat(
+                        endpoint="https://api.groq.com/openai/v1/chat/completions",
+                        api_key=key_ctx.groq_key,
+                        model=gmodel,
+                        system_prompt=f"{BATCH_SPLIT_SYSTEM_PROMPT}\n\n{BATCH_SPLIT_SCHEMA_HINT}",
+                        user_prompt=f"افصل جميع القصائد الحسانية في هذا النص إلى قائمة JSON مهيكلة:\n\n{raw_text}",
+                        json_mode=True,
+                    )
+                    parsed = coerce_batch_split_payload(raw)
+                    items = _format_batch_split_result(parsed, default_poet, default_region)
+                    if items:
+                        return items, key_ctx.tag("groq", gmodel)
+                except Exception as exc:
+                    last_exc = exc
         elif provider == "gemini" and key_ctx.gemini_key:
             try:
                 client = genai.Client(api_key=key_ctx.gemini_key)
@@ -1978,6 +2254,7 @@ def split_poems_multi_provider(raw_text: str, model_name: str, default_poet: str
                 )
                 resp, used_model = generate_content_safe(
                     client,
+                    key_ctx.gemini_key,
                     model_name,
                     f"افصل جميع القصائد الحسانية في هذا النص إلى قائمة JSON مهيكلة:\n\n{raw_text}",
                     cfg,
@@ -1989,7 +2266,7 @@ def split_poems_multi_provider(raw_text: str, model_name: str, default_poet: str
             except Exception as exc:
                 last_exc = exc
         elif provider == "openrouter" and key_ctx.openrouter_key:
-            for model in OPENROUTER_FREE_MODELS:
+            for model in discover_openrouter_free_models(key_ctx.openrouter_key)[:3]:
                 try:
                     raw = call_openai_compatible_chat(
                         endpoint="https://openrouter.ai/api/v1/chat/completions",
@@ -2010,36 +2287,43 @@ def split_poems_multi_provider(raw_text: str, model_name: str, default_poet: str
 
 
 def transcribe_with_groq_whisper(audio_bytes: bytes, filename: str, mime_type: str, api_key: str) -> Tuple[str, str]:
-    body, content_type = build_multipart_form_data(
-        fields={
-            "model": GROQ_WHISPER_MODEL,
-            "language": "ar",
-            "response_format": "json",
-            "prompt": "شعر حساني صحراوي (لغن، تافلويت، گاف، طلعة، تبراع) مع استخدام حرف الگاف (گ) عند الحاجة.",
-        },
-        files=[("file", filename or "audio.mp3", mime_type or "audio/mp3", audio_bytes)],
-    )
-    req = urllib.request.Request(
-        "https://api.groq.com/openai/v1/audio/transcriptions",
-        data=body,
-        headers={
-            "Authorization": f"Bearer {api_key}",
-            "Content-Type": content_type,
-            "User-Agent": "ALBIDAN-AI-Lab/5.1",
-        },
-        method="POST",
-    )
-    try:
-        with urllib.request.urlopen(req, timeout=90) as resp:
-            parsed = json.loads(resp.read().decode("utf-8", errors="ignore"))
-            return (parsed.get("text") or "").strip(), GROQ_WHISPER_MODEL
-    except urllib.error.HTTPError as exc:
-        err_body = ""
+    last_exc = None
+    for wmodel in discover_groq_models(api_key, task="audio")[:3]:
+        body, content_type = build_multipart_form_data(
+            fields={
+                "model": wmodel,
+                "language": "ar",
+                "response_format": "json",
+                "prompt": "شعر حساني صحراوي (لغن، تافلويت، گاف، طلعة، تبراع) مع استخدام حرف الگاف (گ) عند الحاجة.",
+            },
+            files=[("file", filename or "audio.mp3", mime_type or "audio/mp3", audio_bytes)],
+        )
+        req = urllib.request.Request(
+            "https://api.groq.com/openai/v1/audio/transcriptions",
+            data=body,
+            headers={
+                "Authorization": f"Bearer {api_key}",
+                "Content-Type": content_type,
+                "User-Agent": "ALBIDAN-AI-Lab/5.2",
+            },
+            method="POST",
+        )
         try:
-            err_body = exc.read().decode("utf-8", errors="ignore")[:250]
-        except Exception:
-            pass
-        raise RuntimeError(f"Groq Whisper HTTP {exc.code}: {err_body}") from exc
+            with urllib.request.urlopen(req, timeout=90) as resp:
+                parsed = json.loads(resp.read().decode("utf-8", errors="ignore"))
+                txt = (parsed.get("text") or "").strip()
+                if txt:
+                    return txt, wmodel
+        except urllib.error.HTTPError as exc:
+            err_body = ""
+            try:
+                err_body = exc.read().decode("utf-8", errors="ignore")[:250]
+            except Exception:
+                pass
+            last_exc = RuntimeError(f"Groq Whisper ({wmodel}) HTTP {exc.code}: {err_body}")
+        except Exception as exc:
+            last_exc = exc
+    raise last_exc if last_exc else RuntimeError("تعذر التفريغ الصوتي عبر Groq Whisper.")
 
 
 def transcribe_audio_multi_provider(audio_bytes: bytes, filename: str, mime_type: str, suffix: str, model_name: str, key_ctx: AIKeyContext) -> Tuple[str, str]:
@@ -2072,19 +2356,26 @@ def ocr_with_groq_vision(images_data: List[Tuple[bytes, str]], api_key: str) -> 
     for raw, mime in images_data[:4]:
         b64 = base64.b64encode(raw).decode("ascii")
         content_parts.append({"type": "image_url", "image_url": {"url": f"data:{mime};base64,{b64}"}})
-    payload = {
-        "model": GROQ_VISION_MODEL,
-        "temperature": 0.1,
-        "messages": [{"role": "user", "content": content_parts}],
-    }
-    res = http_post_json(
-        "https://api.groq.com/openai/v1/chat/completions",
-        payload,
-        {"Authorization": f"Bearer {api_key}"},
-        timeout=75,
-    )
-    text = ((res.get("choices") or [{}])[0].get("message") or {}).get("content", "")
-    return str(text or "").strip(), GROQ_VISION_MODEL
+    last_exc = None
+    for vmodel in discover_groq_models(api_key, task="vision")[:3]:
+        payload = {
+            "model": vmodel,
+            "temperature": 0.1,
+            "messages": [{"role": "user", "content": content_parts}],
+        }
+        try:
+            res = http_post_json(
+                "https://api.groq.com/openai/v1/chat/completions",
+                payload,
+                {"Authorization": f"Bearer {api_key}"},
+                timeout=75,
+            )
+            text = ((res.get("choices") or [{}])[0].get("message") or {}).get("content", "")
+            if str(text or "").strip():
+                return str(text).strip(), vmodel
+        except Exception as exc:
+            last_exc = exc
+    raise last_exc if last_exc else RuntimeError("تعذرت قراءة الصور عبر Groq Vision.")
 
 
 def ocr_images_multi_provider(images_data: List[Tuple[bytes, str]], model_name: str, key_ctx: AIKeyContext) -> Tuple[str, str]:
@@ -2099,7 +2390,7 @@ def ocr_images_multi_provider(images_data: List[Tuple[bytes, str]], model_name: 
                 client = genai.Client(api_key=key_ctx.gemini_key)
                 prompt = "أنت خبير في رقمنة المخطوطات والكتب والأشعار الحسانية (OCR). اقرأ النص الشعري الحساني في هذه الصور واستخرجه بدقة: حافظ على الألفاظ الحسانية وحرف (گ) للقاف المعقودة، ضع كل تافلويت في سطر مستقل، وافصل بين القصائد بسطر فارغ، وأخرج النصوص الشعرية فقط بدون شروحات."
                 parts = [types.Part.from_bytes(data=raw, mime_type=mime) for raw, mime in images_data]
-                resp, used_model = generate_content_safe(client, model_name, [*parts, prompt])
+                resp, used_model = generate_content_safe(client, key_ctx.gemini_key, model_name, [*parts, prompt])
                 text = (resp.text or "").strip()
                 if text:
                     return text, key_ctx.tag("gemini", used_model)
@@ -2135,22 +2426,36 @@ def test_single_provider_key(provider: str, api_key: str) -> Dict:
         return {"ok": False, "message": "لم يتم إدخال مفتاح."}
     try:
         if provider == "groq":
-            out = call_openai_compatible_chat(
-                "https://api.groq.com/openai/v1/chat/completions",
-                api_key, GROQ_MODEL, "أجب بكلمة واحدة.", "قل: جاهز", json_mode=False, timeout=20
-            )
-            return {"ok": bool(out), "message": f"يعمل بنجاح ({GROQ_MODEL})"}
+            last_err = ""
+            for gmodel in discover_groq_models(api_key, task="chat")[:3]:
+                try:
+                    out = call_openai_compatible_chat(
+                        "https://api.groq.com/openai/v1/chat/completions",
+                        api_key, gmodel, "أجب بكلمة واحدة.", "قل: جاهز", json_mode=False, timeout=20
+                    )
+                    if out:
+                        return {"ok": True, "message": f"يعمل بنجاح ({gmodel})"}
+                except Exception as exc:
+                    last_err = str(exc)[:110]
+            return {"ok": False, "message": f"فشل التحقق: {last_err}"}
         if provider == "gemini":
             client = genai.Client(api_key=api_key)
-            resp, used_model = generate_content_safe(client, DEFAULT_GEMINI_MODEL, "أجب بكلمة واحدة: جاهز")
+            resp, used_model = generate_content_safe(client, api_key, DEFAULT_GEMINI_MODEL, "أجب بكلمة واحدة: جاهز")
             return {"ok": bool((resp.text or "").strip()), "message": f"يعمل بنجاح ({used_model})"}
         if provider == "openrouter":
             extra = {"HTTP-Referer": "https://albidan.org", "X-Title": "ALBIDAN AI Lab"}
-            out = call_openai_compatible_chat(
-                "https://openrouter.ai/api/v1/chat/completions",
-                api_key, OPENROUTER_FREE_MODELS[0], "أجب بكلمة واحدة.", "قل: جاهز", json_mode=False, extra_headers=extra, timeout=25
-            )
-            return {"ok": bool(out), "message": f"يعمل بنجاح ({OPENROUTER_FREE_MODELS[0]})"}
+            last_err = ""
+            for omodel in discover_openrouter_free_models(api_key)[:3]:
+                try:
+                    out = call_openai_compatible_chat(
+                        "https://openrouter.ai/api/v1/chat/completions",
+                        api_key, omodel, "أجب بكلمة واحدة.", "قل: جاهز", json_mode=False, extra_headers=extra, timeout=25
+                    )
+                    if out:
+                        return {"ok": True, "message": f"يعمل بنجاح ({omodel})"}
+                except Exception as exc:
+                    last_err = str(exc)[:110]
+            return {"ok": False, "message": f"فشل التحقق: {last_err}"}
         return {"ok": False, "message": "مزود غير معروف."}
     except Exception as exc:
         return {"ok": False, "message": f"فشل التحقق: {str(exc)[:140]}"}
@@ -2159,7 +2464,7 @@ def test_single_provider_key(provider: str, api_key: str) -> Dict:
 # =============================================================================
 # 8. تطبيق FastAPI وترويسات الأمان والـ SEO/GEO
 # =============================================================================
-app = FastAPI(title="ALBIDAN AI Lab — Academic Hassaniya Corpus API", version="5.1.0")
+app = FastAPI(title="ALBIDAN AI Lab — Academic Hassaniya Corpus API", version="5.2.0")
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 
 
@@ -2341,7 +2646,7 @@ def serve_llms_txt(request: Request):
 # -----------------------------------------------------------------------------
 @app.get("/health")
 def health_check():
-    return {"status": "ok", "db_mode": archive.active_mode, "version": "5.1.0"}
+    return {"status": "ok", "db_mode": archive.active_mode, "version": "5.2.0"}
 
 
 @app.get("/api/stats")
@@ -2383,8 +2688,11 @@ def api_admin_clean_archive(request: Request, x_admin_pin: Optional[str] = Heade
 
 
 @app.get("/api/ai/providers")
-def api_ai_providers(request: Request, x_admin_pin: Optional[str] = Header(default=None)):
+async def api_ai_providers(request: Request, x_admin_pin: Optional[str] = Header(default=None)):
     require_admin(x_admin_pin, request)
+    live_groq = await run_in_threadpool(discover_groq_models, GROQ_API_KEY, "chat") if GROQ_API_KEY else []
+    live_gemini = await run_in_threadpool(discover_gemini_models, GEMINI_API_KEY, DEFAULT_GEMINI_MODEL) if GEMINI_API_KEY else []
+    live_openrouter = await run_in_threadpool(discover_openrouter_free_models, OPENROUTER_API_KEY) if OPENROUTER_API_KEY else []
     return {
         "server_providers": {
             "groq": bool(GROQ_API_KEY),
@@ -2394,9 +2702,9 @@ def api_ai_providers(request: Request, x_admin_pin: Optional[str] = Header(defau
         },
         "provider_order": AI_PROVIDER_ORDER,
         "public_daily_ai_limit": PUBLIC_DAILY_AI_LIMIT,
-        "groq_model": GROQ_MODEL,
-        "default_gemini_model": DEFAULT_GEMINI_MODEL,
-        "openrouter_models": OPENROUTER_FREE_MODELS,
+        "live_groq_models": live_groq[:4],
+        "live_gemini_models": live_gemini[:4],
+        "live_openrouter_models": live_openrouter[:4],
     }
 
 
