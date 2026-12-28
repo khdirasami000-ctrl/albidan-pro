@@ -884,6 +884,7 @@
             <button class="btn btn-secondary btn-sm" onclick="fillSample('gaf')">نموذج گاف</button>
             <button class="btn btn-secondary btn-sm" onclick="fillSample('talaa')">نموذج طلعة</button>
             <button class="btn btn-secondary btn-sm" onclick="fillSample('tebraa')">نموذج تبراع</button>
+            <button class="btn btn-secondary btn-sm" onclick="stripLabPoemDiacritics()" title="إزالة الحركات والتشكيل من النص الحالي">حذف الشكل</button>
             <button class="btn btn-secondary btn-sm" onclick="document.getElementById('poemInput').value='';updateLiveCounter()">مسح</button>
             <span style="margin-right:auto;font-size:0.78rem;color:var(--gold-light);font-weight:700" id="liveCounter">0 تيفلواتن</span>
           </div>
@@ -1445,6 +1446,7 @@
             <button class="btn btn-secondary btn-sm" onclick="toggleAllBatch(true)">تحديد الكل</button>
             <button class="btn btn-secondary btn-sm" onclick="toggleAllBatch(false)">إلغاء التحديد</button>
             <button class="btn btn-secondary btn-sm" onclick="applyBatchDefaults()">تطبيق الشاعر والمنطقة على الكل</button>
+            <button class="btn btn-secondary btn-sm" onclick="stripBatchDiacritics()">حذف الشكل من الكل</button>
           </div>
         </div>
         <div id="batchItemsList" style="max-height:310px;overflow-y:auto;padding-left:4px"></div>
@@ -1525,8 +1527,21 @@
         <p style="font-size:0.82rem;color:var(--muted);margin-bottom:0.7rem">يفصل أسماء الشعراء المدمجة داخل العناوين، ويصلح الأوزان التقديرية الخاطئة ومسميات البحور في جميع القصائد المؤرشفة.</p>
         <button class="btn btn-primary btn-sm" id="cleanArchiveBtn" onclick="runAdminCleanArchive()"><i data-lucide="sparkles"></i> تشغيل التنظيف التلقائي الآن</button>
       </div>
+      <div class="line-row" style="margin-bottom:0.8rem">
+        <strong style="font-size:0.9rem;color:var(--gold-light);display:block;margin-bottom:4px">2. حذف الشكل (التشكيل والحركات) من جميع القصائد دفعة واحدة</strong>
+        <p style="font-size:0.82rem;color:var(--muted);margin-bottom:0.65rem">يزيل الفتحة والضمة والكسرة والشدة والسكون والتنوين من جميع القصائد المؤرشفة في قاعدة البيانات دفعة واحدة وبشكل فوري.</p>
+        <div style="display:flex;flex-wrap:wrap;gap:12px;margin-bottom:0.7rem;font-size:0.8rem;color:var(--muted)">
+          <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer">
+            <input type="checkbox" id="stripTitlesCb" checked style="width:auto" /> حذف الشكل من العناوين أيضاً
+          </label>
+          <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer">
+            <input type="checkbox" id="stripTatweelCb" checked style="width:auto" /> حذف التطويل (الكشيدة ـ) أيضاً
+          </label>
+        </div>
+        <button class="btn btn-primary btn-sm" id="stripDiacriticsBtn" onclick="runAdminStripDiacritics()"><i data-lucide="eraser"></i> حذف الشكل من كل القصائد الآن</button>
+      </div>
       <div class="line-row">
-        <strong style="font-size:0.9rem;color:var(--gold-light);display:block;margin-bottom:4px">2. تغذية المعجم المتنامي والتحليل الأكاديمي بالذكاء الاصطناعي</strong>
+        <strong style="font-size:0.9rem;color:var(--gold-light);display:block;margin-bottom:4px">3. تغذية المعجم المتنامي والتحليل الأكاديمي بالذكاء الاصطناعي</strong>
         <p style="font-size:0.82rem;color:var(--muted);margin-bottom:0.7rem">يحلّل القصائد المحفوظة بالمحرك المحلي باستخدام الذكاء الاصطناعي (Groq / Gemini) لاستخراج بحورها (لَبْتُوتَة)، الظّهر، والمفردات الحسانية وإضافتها للمعجم تلقائياً.</p>
         <div style="display:flex;gap:7px;align-items:center;flex-wrap:wrap">
           <select id="enrichBatchLimit" style="width:auto;min-width:130px">
@@ -1538,7 +1553,7 @@
         </div>
       </div>
       <div class="danger-zone-box" style="margin-top:0.8rem;margin-bottom:0">
-        <strong style="font-size:0.9rem;color:#F87171;display:block;margin-bottom:4px">3. الحذف الشامل وتصفير الأرشيف (منطقة خطرة)</strong>
+        <strong style="font-size:0.9rem;color:#F87171;display:block;margin-bottom:4px">4. الحذف الشامل وتصفير الأرشيف (منطقة خطرة)</strong>
         <p style="font-size:0.82rem;color:var(--muted);margin-bottom:0.7rem">حذف جميع القصائد والملفات المؤرشفة دفعة واحدة، أو تصفير الموقع بالكامل مع المعجم.</p>
         <button class="btn btn-danger btn-sm" onclick="closeModal('adminToolsModal');openDangerWipeModal()"><i data-lucide="trash-2"></i> فتح نافذة الحذف الشامل</button>
       </div>
@@ -1714,6 +1729,35 @@
 
     const escapeHtml = s => String(s ?? "").replace(/[&<>"']/g, m => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[m]));
     const normSearch = s => String(s ?? "").replace(/[\u0617-\u061A\u064B-\u0652\u0670\u0640]/g, "").replace(/[أإآ]/g, "ا").replace(/[ݣڭڨ]/g, "گ").toLowerCase();
+    const stripDiacriticsText = (s, stripTatweel = true) => {
+      let out = String(s ?? "").replace(/[\u0610-\u061A\u064B-\u065F\u0670\u06D6-\u06DC\u06DF-\u06E8\u06EA-\u06ED]/g, "");
+      if (stripTatweel) out = out.replace(/\u0640/g, "");
+      return out;
+    };
+    function stripLabPoemDiacritics() {
+      const el = document.getElementById("poemInput");
+      if (!el || !el.value.trim()) return showToast("أدخل نص قصيدة أولاً.");
+      const cleaned = stripDiacriticsText(el.value, true);
+      if (cleaned === el.value) return showToast("النص خالٍ من الشكل بالفعل.");
+      el.value = cleaned;
+      updateLiveCounter();
+      showToast("تم حذف الشكل والتطويل من القصيدة.");
+    }
+    function stripBatchDiacritics() {
+      if (!batchItems.length) return showToast("لا توجد قصائد مستخرجة حالياً.");
+      let changed = 0;
+      batchItems.forEach(item => {
+        const nt = stripDiacriticsText(item.poem_text, true);
+        const nTitle = stripDiacriticsText(item.title, true);
+        if (nt !== item.poem_text || nTitle !== item.title) {
+          item.poem_text = nt;
+          item.title = nTitle;
+          changed++;
+        }
+      });
+      renderBatchItems();
+      showToast(changed ? `تم حذف الشكل من ${changed} قصيدة قبل الحفظ.` : "جميع القصائد المستخرجة خالية من الشكل بالفعل.");
+    }
     const findPoemById = id => allPoems.find(p => p.id === id) || cachedPoems.find(p => p.id === id) || null;
     function refreshIcons() { if (window.lucide) lucide.createIcons(); }
 
@@ -3190,6 +3234,32 @@
         await Promise.all([loadStats(), loadAllPoems(), loadArchive()]);
       } catch (e) { showToast(e.message); }
       finally { btn.disabled = false; btn.innerHTML = '<i data-lucide="sparkles"></i> تشغيل التنظيف التلقائي الآن'; refreshIcons(); }
+    }
+    async function runAdminStripDiacritics() {
+      if (!adminPin) return;
+      if (!confirm("هل تريد حذف الشكل (الحركات والتشكيل) من جميع القصائد المؤرشفة في الموقع دفعة واحدة؟")) return;
+      const strip_titles = Boolean(document.getElementById("stripTitlesCb")?.checked);
+      const strip_tatweel = Boolean(document.getElementById("stripTatweelCb")?.checked);
+      const btn = document.getElementById("stripDiacriticsBtn"), st = document.getElementById("adminToolsStatus");
+      btn.disabled = true; btn.textContent = "جاري حذف الشكل من جميع القصائد...";
+      st.style.display = "block"; st.style.color = "var(--gold-light)";
+      st.textContent = "جاري معالجة جميع القصائد في قاعدة البيانات...";
+      try {
+        const res = await safeFetchJson("/api/admin/strip-diacritics", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "x-admin-pin": adminPin },
+          body: JSON.stringify({ strip_titles, strip_tatweel, strip_poets: false })
+        });
+        st.style.color = "var(--success)";
+        st.textContent = res.message;
+        showToast(res.message);
+        await Promise.all([loadStats(), loadAllPoems(), loadArchive()]);
+      } catch (e) {
+        st.style.color = "#F87171";
+        st.textContent = `تعذر حذف الشكل: ${e.message}`;
+        showToast(e.message);
+      }
+      finally { btn.disabled = false; btn.innerHTML = '<i data-lucide="eraser"></i> حذف الشكل من كل القصائد الآن'; refreshIcons(); }
     }
     async function runAdminEnrichGlossary() {
       if (!adminPin) return;
