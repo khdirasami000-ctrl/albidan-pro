@@ -119,6 +119,17 @@ ALBIDAN_ORCID = "0009-0006-4597-4302"
 # 1. التطبيع اللغوي الحساني وتنظيف العناوين وأسماء الشعراء
 # =============================================================================
 ARABIC_DIACRITICS_RE = re.compile(r"[\u0610-\u061A\u064B-\u065F\u0670\u0640]")
+ARABIC_HARAKAT_ONLY_RE = re.compile(r"[\u0610-\u061A\u064B-\u065F\u0670\u06D6-\u06DC\u06DF-\u06E8\u06EA-\u06ED]")
+
+
+def strip_arabic_diacritics(text: str, strip_tatweel: bool = True) -> str:
+    """حذف الشكل (التشكيل والحركات) من النص العربي مع الحفاظ على الأسطر وبنية القصيدة."""
+    if not text:
+        return ""
+    cleaned = ARABIC_HARAKAT_ONLY_RE.sub("", str(text))
+    if strip_tatweel:
+        cleaned = cleaned.replace("\u0640", "")
+    return cleaned
 POET_EMBED_PATTERNS = [
     re.compile(r"\s*[—–\-|•]\s*(?:الشاعر\s*/\s*الراوي|الشاعر|الراوي|قائلها|نظم)\s*[:：]\s*(.+)$"),
     re.compile(r"\s*\((?:الشاعر\s*/\s*الراوي|الشاعر|الراوي)\s*[:：]?\s*([^)]+)\)\s*$"),
@@ -386,6 +397,12 @@ class EnrichGlossaryRequest(BaseModel):
     limit: int = Field(default=10, ge=1, le=25)
     model_name: str = DEFAULT_GEMINI_MODEL
     preferred_provider: str = "auto"
+
+
+class StripDiacriticsRequest(BaseModel):
+    strip_titles: bool = True
+    strip_tatweel: bool = True
+    strip_poets: bool = False
 
 
 # =============================================================================
@@ -1241,6 +1258,99 @@ class ArchiveManager:
             "fixed_poets_and_titles": fixed_poets,
             "fixed_broken_meters": fixed_meters,
         }
+
+    def strip_diacritics_all(
+        self,
+        strip_titles: bool = True,
+        strip_tatweel: bool = True,
+        strip_poets: bool = False,
+    ) -> Dict[str, int]:
+        """حذف الشكل (الحركات والتشكيل واختيارياً التطويل) من جميع القصائد المؤرشفة دفعة واحدة."""
+        poems = self.list_poems()
+        updated = 0
+        mongo_ops = []
+        sqlite_rows = []
+
+        for rec in poems:
+            old_text = str(rec.get("poem_text") or "")
+            old_title = str(rec.get("title") or "")
+            old_poet = str(rec.get("poet") or "")
+            analysis = rec.get("analysis")
+
+            new_text = strip_arabic_diacritics(old_text, strip_tatweel=strip_tatweel)
+            new_title = strip_arabic_diacritics(old_title, strip_tatweel=strip_tatweel) if strip_titles else old_title
+            new_poet = strip_arabic_diacritics(old_poet, strip_tatweel=strip_tatweel) if strip_poets else old_poet
+
+            analysis_changed = False
+            new_analysis = analysis
+            if isinstance(analysis, dict) and isinstance(analysis.get("lines"), list):
+                updated_lines = []
+                for ln in analysis["lines"]:
+                    if isinstance(ln, dict) and "original_line" in ln:
+                        orig = str(ln.get("original_line") or "")
+                        clean_orig = strip_arabic_diacritics(orig, strip_tatweel=strip_tatweel)
+                        if clean_orig != orig:
+                            ln_copy = dict(ln)
+                            ln_copy["original_line"] = clean_orig
+                            updated_lines.append(ln_copy)
+                            analysis_changed = True
+                        else:
+                            updated_lines.append(ln)
+                    else:
+                        updated_lines.append(ln)
+                if analysis_changed:
+                    new_analysis = dict(analysis)
+                    new_analysis["lines"] = updated_lines
+
+            if new_text != old_text or new_title != old_title or new_poet != old_poet or analysis_changed:
+                updated += 1
+                search_text = build_poem_search_text(
+                    new_title,
+                    new_poet,
+                    rec.get("region", DEFAULT_REGION_LABEL),
+                    new_text,
+                    rec.get("dominant_meter", ""),
+                )
+                if self.active_mode == "mongodb":
+                    mongo_ops.append(
+                        UpdateOne(
+                            {"$or": [{"_id": rec["id"]}, {"id": rec["id"]}]},
+                            {
+                                "$set": {
+                                    "poem_text": new_text,
+                                    "title": new_title,
+                                    "poet": new_poet,
+                                    "analysis": new_analysis,
+                                    "search_text": search_text,
+                                }
+                            },
+                        )
+                    )
+                else:
+                    sqlite_rows.append(
+                        (
+                            new_text,
+                            new_title,
+                            new_poet,
+                            json.dumps(new_analysis or {}, ensure_ascii=False),
+                            rec["id"],
+                        )
+                    )
+
+        if self.active_mode == "mongodb" and mongo_ops:
+            self.mongo_db["poems"].bulk_write(mongo_ops, ordered=False)
+        elif self.active_mode != "mongodb" and sqlite_rows:
+            with sqlite3.connect(self.sqlite_path) as conn:
+                conn.executemany(
+                    "UPDATE poems SET poem_text = ?, title = ?, poet = ?, analysis_json = ? WHERE id = ?",
+                    sqlite_rows,
+                )
+                conn.commit()
+
+        if updated:
+            self._invalidate_stats_cache()
+
+        return {"scanned": len(poems), "updated": updated}
 
     def list_poems(self, q: str = "", poem_type: str = "الكل", poet: str = "", meter: str = "") -> List[Dict]:
         records: List[Dict] = []
@@ -2464,7 +2574,7 @@ def test_single_provider_key(provider: str, api_key: str) -> Dict:
 # =============================================================================
 # 8. تطبيق FastAPI وترويسات الأمان والـ SEO/GEO
 # =============================================================================
-app = FastAPI(title="ALBIDAN AI Lab — Academic Hassaniya Corpus API", version="5.2.0")
+app = FastAPI(title="ALBIDAN AI Lab — Academic Hassaniya Corpus API", version="5.3.0")
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 
 
@@ -2646,7 +2756,7 @@ def serve_llms_txt(request: Request):
 # -----------------------------------------------------------------------------
 @app.get("/health")
 def health_check():
-    return {"status": "ok", "db_mode": archive.active_mode, "version": "5.2.0"}
+    return {"status": "ok", "db_mode": archive.active_mode, "version": "5.3.0"}
 
 
 @app.get("/api/stats")
@@ -2685,6 +2795,26 @@ def api_admin_clean_archive(request: Request, x_admin_pin: Optional[str] = Heade
             f"وإصلاح {report['fixed_broken_meters']} وزن عروضي."
         ),
     }
+
+
+@app.post("/api/admin/strip-diacritics")
+def api_admin_strip_diacritics(
+    req: StripDiacriticsRequest,
+    request: Request,
+    x_admin_pin: Optional[str] = Header(default=None),
+):
+    """حذف الشكل (التشكيل والحركات) من جميع القصائد المؤرشفة دفعة واحدة."""
+    require_admin(x_admin_pin, request)
+    report = archive.strip_diacritics_all(
+        strip_titles=req.strip_titles,
+        strip_tatweel=req.strip_tatweel,
+        strip_poets=req.strip_poets,
+    )
+    if report["updated"] > 0:
+        msg = f"تم فحص {report['scanned']} قصيدة وحذف الشكل من {report['updated']} قصيدة بنجاح!"
+    else:
+        msg = f"تم فحص {report['scanned']} قصيدة — جميع القصائد خالية من الشكل بالفعل."
+    return {**report, "message": msg}
 
 
 @app.get("/api/ai/providers")
